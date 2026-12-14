@@ -46,7 +46,45 @@ GENRE_ANCHOR_QUERIES: dict[str, list[str]] = {
     "soundtrack_vgm": ["Joe Hisaishi One Summer's Day", "C418 Sweden", "Christopher Larkin Greenpath", "Hans Zimmer Time", "Lena Raine Resurrections"],
     "blues": ["B.B. King The Thrill Is Gone", "Stevie Ray Vaughan Texas Flood", "Muddy Waters Mannish Boy"],
     "kpop_jpop": ["NewJeans Ditto", "Tatsuro Yamashita Ride On Time", "Lamp For Lovers", "Hikaru Utada First Love"],
+    "vocaloid_utau": ["Kasane Teto Override", "Hatsune Miku World is Mine", "inabakumori Lagtrain", "Kikuo Love Me Love Me Love Me", "DECO*27 Rabbit Hole"],
+    "hyperpop_glitch": ["100 gecs money machine", "SOPHIE Immaterial", "underscores Locals", "glaive astrid"],
+    "breakcore_dnb": ["Sewerslvt Pretty Cvnt", "Machine Girl Ghost", "Pendulum Tarantula", "LTJ Bukem Atlantis"],
+    "house_techno": ["Fred again.. Delilah", "Disclosure Latch", "Bicep Glue", "Peggy Gou It Goes Like Nanana"],
+    "math_rock": ["toe Goodbye", "American Football Never Meant", "Polyphia Playing God", "chon Bubble Dream"],
+    "lofi_chill": ["Nujabes Aruarian Dance", "Jinsang Affection", "Idealism Controlla"],
 }
+
+COMMUNITY_PLAYLIST_QUERIES: list[tuple[str, str]] = [
+    ("vocaloid_utau", "vocaloid kasane teto playlist"),
+    ("hyperpop_glitch", "hyperpop glitchcore playlist"),
+    ("breakcore_dnb", "breakcore jungle dnb playlist"),
+    ("electronic", "electronic idm dance essentials"),
+    ("house_techno", "deep house melodic techno"),
+    ("synthwave", "synthwave outrun night drive"),
+    ("ambient", "ambient focus atmospheric music"),
+    ("indie_rock", "indie rock classics modern"),
+    ("alternative", "alternative rock 90s 2000s"),
+    ("classic_rock", "classic rock 70s essentials"),
+    ("metal", "progressive metal heavy riffs"),
+    ("punk", "post punk indie punk"),
+    ("hip_hop", "hip hop boom bap lyrical"),
+    ("rnb_soul", "neo soul alternative r&b"),
+    ("funk_disco", "funk disco groove classics"),
+    ("jazz", "modal jazz cool jazz late night"),
+    ("bossa_latin", "bossa nova brazilian jazz"),
+    ("classical", "classical piano cello masterpieces"),
+    ("folk_acoustic", "indie folk acoustic mellow"),
+    ("country_americana", "alt country americana roots"),
+    ("pop", "synth pop dance pop hits"),
+    ("shoegaze_dream", "shoegaze dream pop ethereal"),
+    ("post_rock", "post rock instrumental cinematic"),
+    ("math_rock", "math rock midwest emo"),
+    ("afrobeat_world", "afrobeat psychedelic global groove"),
+    ("soundtrack_vgm", "video game soundtrack anime ost"),
+    ("blues", "electric blues soul blues"),
+    ("kpop_jpop", "japanese city pop shibuya kei"),
+    ("lofi_chill", "lofi hip hop chill beats"),
+]
 
 
 def parse_headers_or_curl(raw_text: str) -> str:
@@ -217,10 +255,12 @@ def normalize_track(item: dict[str, Any]) -> dict[str, Any] | None:
 class IngestConfig:
     auth_path: Path = DEFAULT_AUTH_PATH
     output_dir: Path = RAW_DIR
-    user_radio_seeds: int = 80
+    user_radio_seeds: int = 75
     radio_limit: int = 25
-    genre_radio_limit: int = 25
-    sleep_sec: float = 0.2
+    genre_radio_limit: int = 20
+    playlists_per_genre: int = 4
+    max_tracks_per_community_playlist: int = 50
+    sleep_sec: float = 0.12
 
 
 def ingest_youtube_music(cfg: IngestConfig) -> dict[str, Any]:
@@ -391,8 +431,8 @@ def ingest_youtube_music(cfg: IngestConfig) -> dict[str, Any]:
             pass
         time.sleep(cfg.sleep_sec)
 
-    # 5/5 Expand global multi-genre anchor neighborhoods so teleportation works everywhere
-    print("5/5 Expanding multi-genre global anchors...")
+    # 5/6 Expand global multi-genre anchor neighborhoods so teleportation works everywhere
+    print("5/6 Expanding multi-genre global anchors...")
     anchor_queries = [
         (genre, query)
         for genre, queries in GENRE_ANCHOR_QUERIES.items()
@@ -424,6 +464,52 @@ def ingest_youtube_music(cfg: IngestConfig) -> dict[str, Any]:
             pass
         time.sleep(cfg.sleep_sec)
 
+    # 6/6 Fetch diverse community playlists as real-curator multi-user taste profiles
+    print("6/6 Fetching diverse community playlists for multi-user collaborative signals...")
+    community_playlists: list[dict[str, Any]] = []
+    seen_pl_ids: set[str] = {p["id"] for p in playlists}
+    for genre, query in tqdm(COMMUNITY_PLAYLIST_QUERIES, desc="Community playlists"):
+        try:
+            pl_results = ytm.search(query, filter="community_playlists", limit=cfg.playlists_per_genre + 2)
+        except Exception:
+            continue
+        added = 0
+        for pl_hit in pl_results or []:
+            if added >= cfg.playlists_per_genre:
+                break
+            browse_id = pl_hit.get("browseId") or pl_hit.get("playlistId")
+            if not browse_id or not isinstance(browse_id, str):
+                continue
+            pl_id = browse_id[2:] if browse_id.startswith("VL") else browse_id
+            if pl_id in seen_pl_ids:
+                continue
+            seen_pl_ids.add(pl_id)
+            try:
+                pl_full = ytm.get_playlist(pl_id, limit=cfg.max_tracks_per_community_playlist)
+            except Exception:
+                continue
+            vids: list[str] = []
+            for item in pl_full.get("tracks", []):
+                nt = normalize_track(item)
+                if nt is not None:
+                    upsert(nt, tag=genre)
+                    if nt["videoId"] not in vids:
+                        vids.append(nt["videoId"])
+            if len(vids) >= 6:
+                community_playlists.append(
+                    {
+                        "id": pl_id,
+                        "title": str(pl_full.get("title") or pl_hit.get("title") or query),
+                        "genre": genre,
+                        "videoIds": vids,
+                    }
+                )
+                co_sessions.append(
+                    {"source": f"community_playlist:{genre}:{pl_id}", "genre": genre, "videoIds": vids}
+                )
+                added += 1
+            time.sleep(cfg.sleep_sec * 0.6)
+
     # Attach collected seed tags
     songs_out: list[dict[str, Any]] = []
     for vid, track in catalog.items():
@@ -434,12 +520,14 @@ def ingest_youtube_music(cfg: IngestConfig) -> dict[str, Any]:
     catalog_payload = {
         "songs": songs_out,
         "sessions": co_sessions,
+        "communityPlaylists": community_playlists,
         "stats": {
             "totalSongs": len(songs_out),
             "likedCount": len(liked_tracks),
             "historyCount": len(history_tracks),
             "libraryCount": len(library_tracks),
             "playlistCount": len(playlists),
+            "communityPlaylistCount": len(community_playlists),
             "sessionCount": len(co_sessions),
         },
     }

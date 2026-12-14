@@ -22,6 +22,7 @@ __pycache__/
 # Node / frontend
 web/node_modules/
 web/dist/
+web/public/catalog/
 dist/
 
 # AWS / SAM / build outputs
