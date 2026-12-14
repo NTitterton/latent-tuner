@@ -1,0 +1,43 @@
+[project]
+name = "latent-tuner"
+version = "0.1.0"
+description = "Direct latent-space navigation and discovery player for YouTube Music"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "ytmusicapi>=1.10.0",
+    "torch>=2.5.0",
+    "numpy>=2.0.0",
+    "scipy>=1.14.0",
+    "scikit-learn>=1.5.0",
+    "httpx>=0.27.0",
+    "tqdm>=4.66.0",
+    "pydantic>=2.9.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+latent-tuner = "latent_tuner.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/latent_tuner"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]

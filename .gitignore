@@ -1,0 +1,34 @@
+# Personal secrets, YouTube Music auth headers, raw private exports
+.env
+.env.*
+!.env.example
+.local/
+browser.json
+oauth.json
+headers_auth.json
+data/raw/
+data/private/
+data/public/
+artifacts/
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / frontend
+web/node_modules/
+web/dist/
+dist/
+
+# AWS / SAM / build outputs
+.aws-sam/
+backend/.build/
+backend/*.zip
+
+# OS / editor
+.DS_Store
+*.swp
