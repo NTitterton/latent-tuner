@@ -41,10 +41,34 @@ def build_parser() -> argparse.ArgumentParser:
 
     pub_p = sub.add_parser(
         "ingest-public",
-        help="Download public multi-user listening & artist/genre tag data",
+        help="Download public multi-user listening & artist/genre tag data (Last.fm 2K)",
     )
     pub_p.add_argument("--out-dir", type=Path, default=Path("data/public"))
     pub_p.add_argument("--max-users", type=int, default=4000)
+
+    lb_p = sub.add_parser(
+        "ingest-listenbrainz",
+        help="Download & stream-parse recent 2026 ListenBrainz multi-user listens",
+    )
+    lb_p.add_argument("--out-dir", type=Path, default=Path("data/public"))
+    lb_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    lb_p.add_argument("--days", type=int, default=3)
+    lb_p.add_argument("--max-users", type=int, default=25000)
+
+    exp_ytm_p = sub.add_parser(
+        "expand-ytm",
+        help="Expand YT Music playable catalog with personal/bridge playlists & ListenBrainz neighbors",
+    )
+    exp_ytm_p.add_argument("--auth", type=Path, default=DEFAULT_AUTH_PATH)
+    exp_ytm_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    exp_ytm_p.add_argument("--public-dir", type=Path, default=Path("data/public"))
+    exp_ytm_p.add_argument("--workers", type=int, default=5)
+    exp_ytm_p.add_argument("--bridge-limit", type=int, default=180)
+    exp_ytm_p.add_argument("--playlists-per-genre", type=int, default=5)
+
+    s3_p = sub.add_parser("sync-s3", help="Archive datasets to private AWS S3 DataBucket")
+    s3_p.add_argument("--snapshot", type=str, default="v2")
+    s3_p.add_argument("--include-raw-archives", action="store_true")
 
     train_p = sub.add_parser("train", help="Train 256-D joint user-song two-tower neural embedder")
     train_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
@@ -92,6 +116,44 @@ def main(argv: list[str] | None = None) -> None:
         from latent_tuner.public_data import ingest_public_dataset
 
         stats = ingest_public_dataset(out_dir=args.out_dir, max_users=args.max_users)
+        print(json.dumps(stats, indent=2))
+        return
+
+    if args.command == "ingest-listenbrainz":
+        from latent_tuner.listenbrainz import ingest_listenbrainz
+
+        stats = ingest_listenbrainz(
+            out_dir=args.out_dir,
+            raw_dir=args.raw_dir,
+            num_days=args.days,
+            max_users=args.max_users,
+        )
+        print(json.dumps(stats, indent=2))
+        return
+
+    if args.command == "expand-ytm":
+        from latent_tuner.ytm_expand import ExpandConfig, expand_ytm_catalog
+
+        stats = expand_ytm_catalog(
+            ExpandConfig(
+                auth_path=args.auth,
+                raw_dir=args.raw_dir,
+                public_dir=args.public_dir,
+                workers=args.workers,
+                bridge_artist_limit=args.bridge_limit,
+                playlists_per_genre=args.playlists_per_genre,
+            )
+        )
+        print(json.dumps(stats, indent=2))
+        return
+
+    if args.command == "sync-s3":
+        from latent_tuner.cloud_sync import sync_datasets_to_s3
+
+        stats = sync_datasets_to_s3(
+            snapshot=args.snapshot,
+            include_raw_archives=args.include_raw_archives,
+        )
         print(json.dumps(stats, indent=2))
         return
 

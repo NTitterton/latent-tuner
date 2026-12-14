@@ -34,3 +34,19 @@
 - [x] Built Python Lambda + DynamoDB backend and React/Vite Latent Tuner web player
 - [x] Provisioned CloudFormation stack (`latent-tuner` in `us-east-1`)
 - [x] Deploy Lambda + static frontend + catalog bundle and verify live at `https://latent-tuner.nicktitterton.com` (HTML, `/api/health`, `/api/state`, `/catalog/embeddings.i8`, and GitHub Actions CI all verified green)
+
+## 2026-12-13 (Night) — v2 Data Expansion (ListenBrainz 2026 + Deep YT Music + S3 Data Lake)
+
+### Motivation
+Diagnostics on v1 revealed that 2011 Last.fm 2K barely overlapped modern/niche personal artists (`femtanyl`, `Good Kid`, `Hippo Campus`, `Jamie Paige`, `Tanger`, `Rory in early 2020s`, `Snail's House`, `Kasane Teto`), leaving 27/30 near-Home discoveries on already-known artists and hurting multi-user cohort top-20 recall.
+
+### Upgrades Shipped
+- **ListenBrainz 2026 Streaming Ingester (`src/latent_tuner/listenbrainz.py`)**: Stream-parsed 3 consecutive days of 2026 ListenBrainz incremental dumps (**32,351,542 listens**, **43,909 raw users** -> **24,959 diverse active users**, **237,557 artists**).
+  - **585 / 645 (90.7%)** of Nick's personal artists matched directly in 2026 ListenBrainz across **15,997 overlapping listeners**.
+  - Computed PMI-weighted niche bridge artists (`STOMACH BOOK`, `Flavor Foley`, `Black Pontiac`, `passengerprincess`, `Cynthoni`, `Mili`, `Sasuke Haraguchi`, `acloudyskye`, `FREE.99`, etc.).
+- **Concurrent YouTube Music Catalog Expander (`src/latent_tuner/ytm_expand.py`)**: Expanded from 15,440 → **44,151 verified playable tracks** (17,853 unique normalized artists), 116 → **606 community playlists** (across 65 personal artists + 59 expanded subgenres), **930 sessions**, plus seeded **129 ListenBrainz bridge artists** with watch-radio neighborhoods.
+- **Cross-Dataset Coverage**: **21,416** ListenBrainz 2026 users matched with `≥5` catalog artists (avg **19.5** matched artists/user), **14,102** users with `≥3` exact `(artist, track)` matches (**117,178 exact track hits**), plus **606** YT Music curators and **1,837** Last.fm 2K users (**~23,860 total matched multi-user profiles**, **12.2×** v1).
+- **Private AWS S3 Data Lake (`DataBucket` in `infra/template.yaml` + `src/latent_tuner/cloud_sync.py`)**: Archived curated datasets (`lastfm_2k.json`, `listenbrainz_2026.json`, `ytm_catalog.json`) to `s3://latent-tuner-databucket-jtvenhfmikg6/snapshots/v2/` (private, SSE-AES256, TLS-only, versioned; no secrets uploaded).
+
+### Next Steps
+- Decide on audio embeddings (Step 2) and v2 training + unseen-artist benchmark + calibrated steering (Step 3).
