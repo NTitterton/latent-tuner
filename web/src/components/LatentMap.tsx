@@ -129,8 +129,9 @@ export const LatentMap: React.FC<LatentMapProps> = ({
 
       const isLiked = s.isLiked || likedVideoIds.has(s.videoId);
       ctx.fillStyle = clusterColor(s.cluster);
-      ctx.globalAlpha = isLiked ? 0.8 : 0.3;
-      const r = isLiked ? 2.6 : 1.6;
+      ctx.globalAlpha = isLiked ? 0.85 : zoom > 6 ? 0.55 : 0.3;
+      const zoomBoost = zoom > 5 ? Math.min(1.6, (zoom - 5) * 0.12) : 0;
+      const r = (isLiked ? 2.6 : 1.6) + zoomBoost;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fill();
@@ -343,7 +344,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
       const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
       if (pinchRef.current.dist > 10) {
         const nextZoom = pinchRef.current.zoom * (dist / pinchRef.current.dist);
-        setZoom(Math.max(0.65, Math.min(10, nextZoom)));
+        setZoom(Math.max(0.65, Math.min(25, nextZoom)));
       }
       return;
     }
@@ -390,7 +391,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setZoom((z) => Math.max(0.65, Math.min(10, z * factor)));
+    setZoom((z) => Math.max(0.65, Math.min(25, z * factor)));
   };
 
   return (
@@ -415,10 +416,10 @@ export const LatentMap: React.FC<LatentMapProps> = ({
           >
             {showLabels ? 'Labels On' : 'Labels Off'}
           </button>
-          <button className="icon-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(10, z * 1.3))}>
+          <button className="icon-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(25, z * 1.35))}>
             <ZoomIn size={14} />
           </button>
-          <button className="icon-btn" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.65, z / 1.3))}>
+          <button className="icon-btn" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.65, z / 1.35))}>
             <ZoomOut size={14} />
           </button>
           <button className="icon-btn" title="Reset view" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>
