@@ -33,4 +33,4 @@
 - [x] Trained, diagnosed, fixed, and evaluated 256-D two-tower neural embedder (`NDCG@20 = 0.594`, `MRR = 1.000`)
 - [x] Built Python Lambda + DynamoDB backend and React/Vite Latent Tuner web player
 - [x] Provisioned CloudFormation stack (`latent-tuner` in `us-east-1`)
-- [ ] Deploy Lambda + static frontend + catalog bundle and verify live at `https://latent-tuner.nicktitterton.com`
+- [x] Deploy Lambda + static frontend + catalog bundle and verify live at `https://latent-tuner.nicktitterton.com` (HTML, `/api/health`, `/api/state`, `/catalog/embeddings.i8`, and GitHub Actions CI all verified green)
