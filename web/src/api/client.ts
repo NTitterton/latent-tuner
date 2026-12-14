@@ -1,15 +1,20 @@
 import type { CustomPlaylist, LatentBookmark } from '../types';
 
+export type DiscoverMode = 'new_artists' | 'new_songs' | 'all';
+
 export interface RemoteUserState {
   userId: string;
   likes: string[];
   dislikes: string[];
+  unliked?: string[];
   playlists: CustomPlaylist[];
   bookmarks: LatentBookmark[];
   cursor: {
     activeVector?: number[] | null;
     liveGravity: boolean;
     discoverOnly: boolean;
+    discoverMode?: DiscoverMode | null;
+    statusLabel?: string | null;
     updatedAt?: number;
   } | null;
 }
@@ -68,7 +73,7 @@ export async function fetchUserState(): Promise<{ state: RemoteUserState; synced
 
 export async function syncFeedback(
   videoId: string,
-  status: 'like' | 'dislike' | 'none',
+  status: 'like' | 'dislike' | 'unliked' | 'none',
 ): Promise<boolean> {
   const res = await apiFetch<{ ok: boolean }>(`/api/feedback/${encodeURIComponent(videoId)}`, {
     method: 'PUT',
@@ -81,6 +86,8 @@ export async function syncCursor(payload: {
   activeVector: number[];
   liveGravity: boolean;
   discoverOnly: boolean;
+  discoverMode: DiscoverMode;
+  statusLabel: string;
 }): Promise<boolean> {
   const res = await apiFetch<{ ok: boolean }>('/api/state/cursor', {
     method: 'PUT',

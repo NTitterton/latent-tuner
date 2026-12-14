@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import math
 import os
 import re
 import time
@@ -61,6 +63,11 @@ def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
         return {}
     if isinstance(raw, dict):
         return raw
+    if event.get("isBase64Encoded") and isinstance(raw, str):
+        try:
+            raw = base64.b64decode(raw).decode("utf-8")
+        except Exception as exc:
+            raise ValueError("Invalid base64 body") from exc
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -68,6 +75,14 @@ def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("Request body must be a JSON object")
     return parsed
+
+
+def _finite_float(val: Any, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) and abs(f) <= 1e4 else default
 
 
 def _get_user_id(event: dict[str, Any]) -> str:
@@ -152,6 +167,7 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
             items = store.query_user(user_id)
             likes: list[str] = []
             dislikes: list[str] = []
+            unliked: list[str] = []
             playlists: list[dict[str, Any]] = []
             bookmarks: list[dict[str, Any]] = []
             cursor_state: dict[str, Any] | None = None
@@ -163,6 +179,8 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
                         "activeVector": it.get("activeVector"),
                         "liveGravity": bool(it.get("liveGravity", False)),
                         "discoverOnly": bool(it.get("discoverOnly", False)),
+                        "discoverMode": it.get("discoverMode"),
+                        "statusLabel": it.get("statusLabel"),
                         "updatedAt": it.get("updatedAt"),
                     }
                 elif sk.startswith("FEEDBACK#"):
@@ -172,6 +190,8 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
                         likes.append(vid)
                     elif status == "dislike":
                         dislikes.append(vid)
+                    elif status == "unliked":
+                        unliked.append(vid)
                 elif sk.startswith("PLAYLIST#"):
                     playlists.append(
                         {
@@ -205,6 +225,7 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
                     "userId": user_id,
                     "likes": sorted(set(likes)),
                     "dislikes": sorted(set(dislikes)),
+                    "unliked": sorted(set(unliked)),
                     "playlists": playlists,
                     "bookmarks": bookmarks,
                     "cursor": cursor_state,
@@ -213,11 +234,16 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
 
         if method == "PUT" and path == "/api/state/cursor":
             body = _parse_body(event)
+            dmode = body.get("discoverMode")
+            if dmode not in ("new_artists", "new_songs", "all"):
+                dmode = "new_artists" if body.get("discoverOnly", True) else "all"
             item: dict[str, Any] = {
                 "pk": pk,
                 "sk": "STATE",
                 "liveGravity": bool(body.get("liveGravity", False)),
-                "discoverOnly": bool(body.get("discoverOnly", False)),
+                "discoverOnly": dmode != "all",
+                "discoverMode": dmode,
+                "statusLabel": str(body.get("statusLabel") or "").strip()[:140],
                 "updatedAt": now,
             }
             if body.get("activeVector") is not None:
@@ -235,8 +261,8 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
             if status == "none":
                 store.delete_item(pk, sk)
                 return _response(200, {"ok": True, "videoId": video_id, "status": "none"})
-            if status not in ("like", "dislike"):
-                return _response(400, {"error": "status must be 'like', 'dislike', or 'none'"})
+            if status not in ("like", "dislike", "unliked"):
+                return _response(400, {"error": "status must be 'like', 'dislike', 'unliked', or 'none'"})
             store.put_item(
                 {
                     "pk": pk,
@@ -323,8 +349,8 @@ def handle_request(event: dict[str, Any], store: StateStore) -> dict[str, Any]:
                 "name": name,
                 "note": str(body.get("note") or "").strip()[:300],
                 "vector": vec,
-                "x": float(body.get("x", 0.0)),
-                "y": float(body.get("y", 0.0)),
+                "x": _finite_float(body.get("x", 0.0)),
+                "y": _finite_float(body.get("y", 0.0)),
                 "createdAt": now,
             }
             store.put_item(bm_item)

@@ -118,6 +118,12 @@ describe('256-D latent hypersphere math', () => {
     const discoverRanked = rankCatalog(u, u, unpacked.embeddings, songs, dim, { discoverOnly: true });
     expect(discoverRanked.map((r) => r.song.videoId)).toEqual(['v1', 'v2']);
 
+    const newArtistsRanked = rankCatalog(u, u, unpacked.embeddings, songs, dim, {
+      newArtistsOnly: true,
+      knownArtists: new Set(['a', 'b']),
+    });
+    expect(newArtistsRanked.map((r) => r.song.videoId)).toEqual(['v2']);
+
     const pos = projectVectorTo2D(u, unpacked.embeddings, songs, dim, 2);
     expect(pos.x).toBeLessThan(0.2);
   });

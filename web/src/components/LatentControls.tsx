@@ -126,26 +126,34 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
   const [bmName, setBmName] = useState('');
   const [bmNote, setBmNote] = useState('');
 
-  const topArtists = useMemo(() => {
+  const allArtists = useMemo(() => {
     const counts = new Map<string, number>();
     for (const s of songs) {
       counts.set(s.artist, (counts.get(s.artist) ?? 0) + 1);
     }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 60)
       .map(([a]) => a);
   }, [songs]);
 
   const teleportMatches = useMemo(() => {
     const q = teleportQuery.trim().toLowerCase();
     if (!q) return { songs: [] as Song[], artists: [] as string[] };
-    const matchedSongs = songs
-      .filter((s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q))
-      .slice(0, 6);
-    const matchedArtists = topArtists.filter((a) => a.toLowerCase().includes(q)).slice(0, 4);
+    const matchedSongs: Song[] = [];
+    for (let i = 0; i < songs.length && matchedSongs.length < 6; i++) {
+      const s = songs[i];
+      if (s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q)) {
+        matchedSongs.push(s);
+      }
+    }
+    const matchedArtists: string[] = [];
+    for (let i = 0; i < allArtists.length && matchedArtists.length < 5; i++) {
+      if (allArtists[i].toLowerCase().includes(q)) {
+        matchedArtists.push(allArtists[i]);
+      }
+    }
     return { songs: matchedSongs, artists: matchedArtists };
-  }, [teleportQuery, songs, topArtists]);
+  }, [teleportQuery, songs, allArtists]);
 
   const slerpTargets = useMemo(() => {
     const list: { key: string; label: string; vec: number[] }[] = [
@@ -163,17 +171,23 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
   const plusMatches = useMemo(() => {
     const q = plusQuery.trim().toLowerCase();
     if (!q) return [];
-    return songs
-      .filter((s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q))
-      .slice(0, 5);
+    const out: Song[] = [];
+    for (let i = 0; i < songs.length && out.length < 5; i++) {
+      const s = songs[i];
+      if (s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q)) out.push(s);
+    }
+    return out;
   }, [plusQuery, songs]);
 
   const minusMatches = useMemo(() => {
     const q = minusQuery.trim().toLowerCase();
     if (!q) return [];
-    return songs
-      .filter((s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q))
-      .slice(0, 5);
+    const out: Song[] = [];
+    for (let i = 0; i < songs.length && out.length < 5; i++) {
+      const s = songs[i];
+      if (s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q)) out.push(s);
+    }
+    return out;
   }, [minusQuery, songs]);
 
   const handleSlerpChange = (val: number) => {

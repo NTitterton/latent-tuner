@@ -109,10 +109,12 @@ export const YouTubePlayerBar = forwardRef<YouTubePlayerHandle, YouTubePlayerBar
     const onNextRef = useRef(onNext);
     const unlockTimerRef = useRef<number | null>(null);
     const audioUnlockedRef = useRef(false);
+    const consecutiveErrorsRef = useRef(0);
 
     const [isPlaying, setIsPlaying] = useState(false);
     const [isBuffering, setIsBuffering] = useState(false);
     const [needsManualUnlock, setNeedsManualUnlock] = useState(false);
+    const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
     const [curTime, setCurTime] = useState(0);
     const [duration, setDuration] = useState(0);
     const [volume, setVolume] = useState(85);
@@ -146,6 +148,7 @@ export const YouTubePlayerBar = forwardRef<YouTubePlayerHandle, YouTubePlayerBar
       setCurTime(0);
       setIsBuffering(true);
       setNeedsManualUnlock(false);
+      setPlaybackNotice(null);
       lastLoadedVidRef.current = videoId;
       if (readyRef.current && playerRef.current) {
         try {
@@ -200,9 +203,11 @@ export const YouTubePlayerBar = forwardRef<YouTubePlayerHandle, YouTubePlayerBar
               // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
               if (ev.data === 1) {
                 audioUnlockedRef.current = true;
+                consecutiveErrorsRef.current = 0;
                 setIsPlaying(true);
                 setIsBuffering(false);
                 setNeedsManualUnlock(false);
+                setPlaybackNotice(null);
                 if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current);
               } else if (ev.data === 3) {
                 setIsBuffering(true);
@@ -226,7 +231,12 @@ export const YouTubePlayerBar = forwardRef<YouTubePlayerHandle, YouTubePlayerBar
             onError: () => {
               setIsPlaying(false);
               setIsBuffering(false);
-              onNextRef.current();
+              consecutiveErrorsRef.current += 1;
+              if (consecutiveErrorsRef.current <= 3) {
+                window.setTimeout(() => onNextRef.current(), 350);
+              } else {
+                setPlaybackNotice('Track unavailable — tap Next or pick another song');
+              }
             },
           },
         });
@@ -481,11 +491,13 @@ export const YouTubePlayerBar = forwardRef<YouTubePlayerHandle, YouTubePlayerBar
                 <div className="song-meta" style={{ flex: 1 }} onClick={() => setSheetOpen(true)}>
                   <div className="song-title" style={{ fontSize: 12.5 }}>{currentSong.title}</div>
                   <div className="song-artist" style={{ fontSize: 11 }}>
-                    {needsManualUnlock
-                      ? 'Tap ▶ in video box above to start audio'
-                      : isBuffering && !isPlaying
-                        ? 'Loading audio…'
-                        : currentSong.artist}
+                    {playbackNotice
+                      ? playbackNotice
+                      : needsManualUnlock
+                        ? 'Tap ▶ in video box above to start audio'
+                        : isBuffering && !isPlaying
+                          ? 'Loading audio…'
+                          : currentSong.artist}
                   </div>
                 </div>
                 <button

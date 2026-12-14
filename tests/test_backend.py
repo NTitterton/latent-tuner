@@ -135,3 +135,27 @@ def test_user_isolation_and_validation() -> None:
 
     bad_user = handler.handle_request(_evt("GET", "/api/state", user_id="../bad"), store)
     assert bad_user["statusCode"] == 400
+
+
+def test_unliked_status_and_cursor_metadata_persistence() -> None:
+    store = handler.StateStore(FakeDynamoTable())
+    r = handler.handle_request(_evt("PUT", "/api/feedback/ytmLiked1", {"status": "unliked"}), store)
+    assert r["statusCode"] == 200
+    c = handler.handle_request(
+        _evt(
+            "PUT",
+            "/api/state/cursor",
+            {
+                "activeVector": [0.5, 0.5, 0.5, 0.5],
+                "liveGravity": False,
+                "discoverMode": "new_songs",
+                "statusLabel": "Cluster: Jazz",
+            },
+        ),
+        store,
+    )
+    assert c["statusCode"] == 200
+    state = json.loads(handler.handle_request(_evt("GET", "/api/state"), store)["body"])
+    assert state["unliked"] == ["ytmLiked1"]
+    assert state["cursor"]["discoverMode"] == "new_songs"
+    assert state["cursor"]["statusLabel"] == "Cluster: Jazz"

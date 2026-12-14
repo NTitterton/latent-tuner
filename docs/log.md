@@ -72,3 +72,16 @@ Diagnostics on v1 revealed that 2011 Last.fm 2K barely overlapped modern/niche p
   - At 70% geodesic blend: `Breakcore 100%`, `Ambient 100%`, `Metal 100%`, `Hip-Hop 100%`, `Jazz/Soul 100%`, `Classical 100%`, `Folk 100%`, `Shoegaze 90%`.
 - **Geometry & Export**: Effective rank **66.72** (up from 55.0), exported **26,000** playable tracks (`embeddings.i8` = 6.45 MB, Int8 cosine fidelity `0.999976`), **5 Personal Taste Facets (Sub-Homes)**, **24 Concept & CLAP Audio Axes**, **16 clusters**, and **14 archetypal 2026 listeners**.
 - **UI Upgrades**: Added Calibrated Geodesic Concept Steering, CLAP Audio Axes tab, Personal Taste Facets, 3-way `New Artists / New Songs / All Songs` discovery filter (defaulting to `New Artists`), and 4-benchmark Model Metrics modal.
+
+## 2026-12-14 — Desktop Map Fix, Mobile Overhaul, iOS Audio & Bug Sweep
+
+- **Constellation Map Viewport Fix**: Fixed missing `height: 100%` on `.explorer-grid` / `.workspace > main`, added `ResizeObserver`, highlighted top 18 nearby songs with glowing spokes/labels, and added **Focus Me** zoom.
+- **Full Mobile Overhaul (`<= 860px`)**: Compact 48px single-row header (`100dvh` + `viewport-fit=cover`), Explorer sub-tabs (`Map` / `Tuner` / `Nearby`) with live top-match play banner, 2-finger pinch-to-zoom + `touch-action: none`, 4-tab bottom navigation bar, and Spotify-style mini-player + expandable controls sheet.
+- **iOS Safari YouTube Audio**: Switched to synchronous `loadVideoById`/`playVideo` inside tap gestures, added `origin` & `enablejsapi` to `YT.Player`, kept minimized player at valid dimensions (`>= 220px`) off-viewport, stopped setting `isPlaying` optimistically before `PLAYING (1)`, and added auto-reveal first-play unlock watchdog.
+- **Full-Stack Bug Sweep (8 fixes + regression tests)**:
+  1. Persisted explicit `unliked` status in DynamoDB so unliking imported YT Music songs stays unliked across reloads.
+  2. Persisted `discoverMode` (`new_artists` / `new_songs` / `all`) and `statusLabel` in cursor state so restored positions show accurate labels & filter mode.
+  3. Removed the 60-artist cap in Teleport artist search (now searches all 16k+ artists) and switched all search filters to early-exit loops.
+  4. Capped consecutive YouTube `onError` auto-skips at 3 to prevent infinite skip loops when offline/blocked.
+  5. Added `isBase64Encoded` body decoding & finite float validation on Lambda bookmark endpoints (`backend/handler.py`).
+  6. Removed involuntary mobile keyboard popup (`autoFocus` on Search), added `Enter` submit on playlist creation, switched mobile Explorer to Map on song/playlist teleport, and updated v2 Model Metrics description.

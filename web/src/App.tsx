@@ -80,6 +80,7 @@ export const App: React.FC = () => {
   const [cloudSynced, setCloudSynced] = useState(false);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
   const [dislikedIds, setDislikedIds] = useState<Set<string>>(new Set());
+  const [unlikedIds, setUnlikedIds] = useState<Set<string>>(new Set());
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>([]);
   const [bookmarks, setBookmarks] = useState<LatentBookmark[]>([]);
 
@@ -146,27 +147,43 @@ export const App: React.FC = () => {
         // Seed liked set with Nick's imported YT Music likes + any synced overrides
         const mergedLikes = new Set<string>(remote.likes);
         const dislikedSet = new Set<string>(remote.dislikes);
+        const unlikedSet = new Set<string>(remote.unliked ?? []);
         for (const s of songsJson) {
-          if (s.isLiked && !dislikedSet.has(s.videoId)) {
+          if (s.isLiked && !dislikedSet.has(s.videoId) && !unlikedSet.has(s.videoId)) {
             mergedLikes.add(s.videoId);
           }
         }
 
         const startPos = projectVectorTo2D(startVec, unpacked.embeddings, songsJson, spaceJson.dim);
+        const restoredLabel =
+          remote.cursor?.statusLabel ||
+          (cosineAngleDeg(startVec, home) > 2
+            ? 'Restored Latent Position'
+            : 'Home Vector (Your YouTube Music Taste)');
 
         setSongs(songsJson);
         setSpace(spaceJson);
         setEmbReady(true);
         setActiveVec(startVec);
-        setTrail([{ x: startPos.x, y: startPos.y, label: 'Start', vector: startVec }]);
+        setStatusLabel(restoredLabel);
+        setTrail([{ x: startPos.x, y: startPos.y, label: restoredLabel, vector: startVec }]);
         setLikedIds(mergedLikes);
         setDislikedIds(dislikedSet);
+        setUnlikedIds(unlikedSet);
         setCustomPlaylists(remote.playlists);
         setBookmarks(remote.bookmarks);
         setCloudSynced(stateRes.synced);
         if (remote.cursor) {
           setLiveGravity(remote.cursor.liveGravity);
-          setDiscoverMode(remote.cursor.discoverOnly ? 'new_artists' : 'all');
+          if (
+            remote.cursor.discoverMode === 'new_artists' ||
+            remote.cursor.discoverMode === 'new_songs' ||
+            remote.cursor.discoverMode === 'all'
+          ) {
+            setDiscoverMode(remote.cursor.discoverMode);
+          } else {
+            setDiscoverMode(remote.cursor.discoverOnly ? 'new_artists' : 'all');
+          }
         }
         setLoading(false);
       } catch (err) {
@@ -189,25 +206,35 @@ export const App: React.FC = () => {
       userId: 'nick',
       likes: [...likedIds],
       dislikes: [...dislikedIds],
+      unliked: [...unlikedIds],
       playlists: customPlaylists,
       bookmarks,
       cursor: {
         activeVector: Array.from(activeVec),
         liveGravity,
         discoverOnly: discoverMode !== 'all',
+        discoverMode,
+        statusLabel,
       },
     });
-  }, [loading, likedIds, dislikedIds, customPlaylists, bookmarks, activeVec, liveGravity, discoverMode]);
+  }, [loading, likedIds, dislikedIds, unlikedIds, customPlaylists, bookmarks, activeVec, liveGravity, discoverMode, statusLabel]);
 
   // Debounced cursor sync to DynamoDB
   const scheduleCursorSync = useCallback(
-    (vec: Float32Array, grav: boolean, disc: boolean) => {
+    (
+      vec: Float32Array,
+      grav: boolean,
+      dMode: 'new_artists' | 'new_songs' | 'all',
+      label: string,
+    ) => {
       if (cursorSaveTimer.current) window.clearTimeout(cursorSaveTimer.current);
       cursorSaveTimer.current = window.setTimeout(() => {
         syncCursor({
           activeVector: Array.from(vec, (x) => Number(x.toFixed(5))),
           liveGravity: grav,
-          discoverOnly: disc,
+          discoverOnly: dMode !== 'all',
+          discoverMode: dMode,
+          statusLabel: label,
         }).then((ok) => {
           if (ok) setCloudSynced(true);
         });
@@ -272,7 +299,7 @@ export const App: React.FC = () => {
         const pt = projectVectorTo2D(unit, embeddingsRef.current, songs, dim);
         setTrail((prev) => [...prev.slice(-24), { x: pt.x, y: pt.y, label, vector: unit }]);
       }
-      scheduleCursorSync(unit, liveGravity, discoverMode !== 'all');
+      scheduleCursorSync(unit, liveGravity, discoverMode, label);
     },
     [embReady, songs, dim, scheduleCursorSync, liveGravity, discoverMode],
   );
@@ -321,12 +348,19 @@ export const App: React.FC = () => {
       const already = likedIds.has(song.videoId);
       const nextLiked = new Set(likedIds);
       const nextDisliked = new Set(dislikedIds);
+      const nextUnliked = new Set(unlikedIds);
       if (already) {
         nextLiked.delete(song.videoId);
-        syncFeedback(song.videoId, 'none');
+        if (song.isLiked) {
+          nextUnliked.add(song.videoId);
+          syncFeedback(song.videoId, 'unliked');
+        } else {
+          syncFeedback(song.videoId, 'none');
+        }
       } else {
         nextLiked.add(song.videoId);
         nextDisliked.delete(song.videoId);
+        nextUnliked.delete(song.videoId);
         syncFeedback(song.videoId, 'like');
         if (liveGravity && embReady) {
           const sv = getSongVector(embeddingsRef.current, song.id, dim);
@@ -335,8 +369,9 @@ export const App: React.FC = () => {
       }
       setLikedIds(nextLiked);
       setDislikedIds(nextDisliked);
+      setUnlikedIds(nextUnliked);
     },
-    [likedIds, dislikedIds, liveGravity, embReady, dim, activeVec, moveVector],
+    [likedIds, dislikedIds, unlikedIds, liveGravity, embReady, dim, activeVec, moveVector],
   );
 
   const handleDislike = useCallback(
@@ -433,6 +468,7 @@ export const App: React.FC = () => {
     if (vecs.length === 0) return;
     moveVector(centroid(vecs), `Playlist centroid: ${pl.name}`);
     setNav('explorer');
+    setMobilePane('map');
   };
 
   const handleSaveBookmark = async (name: string, note: string) => {
@@ -460,15 +496,19 @@ export const App: React.FC = () => {
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return songs.slice(0, 60);
-    return songs
-      .filter(
-        (s) =>
-          s.title.toLowerCase().includes(q) ||
-          s.artist.toLowerCase().includes(q) ||
-          s.album.toLowerCase().includes(q) ||
-          s.tags.some((t) => t.toLowerCase().includes(q)),
-      )
-      .slice(0, 100);
+    const out: Song[] = [];
+    for (let i = 0; i < songs.length && out.length < 100; i++) {
+      const s = songs[i];
+      if (
+        s.title.toLowerCase().includes(q) ||
+        s.artist.toLowerCase().includes(q) ||
+        s.album.toLowerCase().includes(q) ||
+        s.tags.some((t) => t.toLowerCase().includes(q))
+      ) {
+        out.push(s);
+      }
+    }
+    return out;
   }, [searchQuery, songs]);
 
   const likedSongsList = useMemo(
@@ -539,6 +579,7 @@ export const App: React.FC = () => {
             onClick={() => {
               moveVector(getSongVector(embeddingsRef.current, song.id, dim), `Song: ${song.title}`);
               setNav('explorer');
+              setMobilePane('map');
             }}
           >
             <Crosshair size={14} />
@@ -744,12 +785,12 @@ export const App: React.FC = () => {
                   setTrail(nextTrail);
                   setActiveVec(prevPt.vector);
                   setStatusLabel(prevPt.label);
-                  scheduleCursorSync(prevPt.vector, liveGravity, discoverMode !== 'all');
+                  scheduleCursorSync(prevPt.vector, liveGravity, discoverMode, prevPt.label);
                 }}
                 onToggleLiveGravity={() => {
                   const next = !liveGravity;
                   setLiveGravity(next);
-                  scheduleCursorSync(activeVec, next, discoverMode !== 'all');
+                  scheduleCursorSync(activeVec, next, discoverMode, statusLabel);
                 }}
                 onTeleportAntipode={() => moveVector(antipode(homeVec), 'Antipode (−u_home)')}
                 onTeleportRandom={() => moveVector(randomUnitVector(dim), 'Random Hypersphere Coordinate')}
@@ -798,7 +839,7 @@ export const App: React.FC = () => {
                               ? 'all'
                               : 'new_artists';
                         setDiscoverMode(next);
-                        scheduleCursorSync(activeVec, liveGravity, next !== 'all');
+                        scheduleCursorSync(activeVec, liveGravity, next, statusLabel);
                       }}
                       title="Cycle discovery filter: New Artists → New Songs → All Songs"
                     >
@@ -847,6 +888,11 @@ export const App: React.FC = () => {
                     placeholder="New playlist name..."
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newPlaylistName.trim()) {
+                        handleCreatePlaylist(newPlaylistName);
+                      }
+                    }}
                   />
                   <button
                     className="btn primary"
@@ -968,7 +1014,6 @@ export const App: React.FC = () => {
                 placeholder="Search by song title, artist, album, or genre tag..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                autoFocus
               />
               <div>
                 {searchResults.map((s, idx) => renderSongRow(s, searchResults, idx))}
@@ -1086,7 +1131,7 @@ export const App: React.FC = () => {
               <button className="icon-btn" onClick={() => setShowMetrics(false)}><X size={16} /></button>
             </div>
             <div style={{ fontSize: 12.5, color: '#8b9bb8', lineHeight: 1.5 }}>
-              Trained jointly on your YouTube Music library, YouTube Music radio/playlist co-occurrence graph, and Last.fm 2K multi-user listening profiles on <strong>S²⁵⁵</strong>.
+              Multimodal 256-D two-tower embedder trained on your YouTube Music library, 606 YT Music community playlists, 22,385 real 2026 ListenBrainz users, Last.fm 2K tags, BGE semantic text, and LAION-CLAP audio on <strong>S²⁵⁵</strong>.
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
