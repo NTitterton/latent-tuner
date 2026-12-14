@@ -29,7 +29,7 @@ import {
 } from './api/client';
 import { LatentControls } from './components/LatentControls';
 import { LatentMap } from './components/LatentMap';
-import { YouTubePlayerBar } from './components/YouTubePlayerBar';
+import { YouTubePlayerBar, type YouTubePlayerHandle } from './components/YouTubePlayerBar';
 import {
   antipode,
   centroid,
@@ -99,6 +99,7 @@ export const App: React.FC = () => {
   const [repeat, setRepeat] = useState(false);
 
   const cursorSaveTimer = useRef<number | null>(null);
+  const playerBarRef = useRef<YouTubePlayerHandle | null>(null);
 
   const songByVideoId = useMemo(() => {
     const m = new Map<string, Song>();
@@ -280,8 +281,11 @@ export const App: React.FC = () => {
 
   const playSongList = useCallback((list: Song[], startIndex: number) => {
     if (list.length === 0) return;
+    const idx = Math.max(0, Math.min(startIndex, list.length - 1));
     setQueue(list);
-    setQueueIdx(Math.max(0, Math.min(startIndex, list.length - 1)));
+    setQueueIdx(idx);
+    // Call synchronously inside tap/click gesture so mobile Safari/Chrome allow playback!
+    playerBarRef.current?.loadAndPlayNow(list[idx].videoId);
   }, []);
 
   const handleNext = useCallback(() => {
@@ -294,10 +298,12 @@ export const App: React.FC = () => {
     if (shuffle) {
       const nextIdx = Math.floor(Math.random() * queue.length);
       setQueueIdx(nextIdx);
+      playerBarRef.current?.loadAndPlayNow(queue[nextIdx].videoId);
     } else if (queueIdx + 1 < queue.length) {
-      setQueueIdx(queueIdx + 1);
+      const nextIdx = queueIdx + 1;
+      setQueueIdx(nextIdx);
+      playerBarRef.current?.loadAndPlayNow(queue[nextIdx].videoId);
     } else if (rankedRecs.length > 0) {
-      // Seamless infinite latent radio!
       const nextBatch = rankedRecs.map((r) => r.song);
       playSongList(nextBatch, 0);
     }
@@ -305,8 +311,10 @@ export const App: React.FC = () => {
 
   const handlePrev = useCallback(() => {
     if (queue.length === 0) return;
-    setQueueIdx((idx) => (idx > 0 ? idx - 1 : 0));
-  }, [queue.length]);
+    const prevIdx = queueIdx > 0 ? queueIdx - 1 : 0;
+    setQueueIdx(prevIdx);
+    playerBarRef.current?.loadAndPlayNow(queue[prevIdx].videoId);
+  }, [queue, queueIdx]);
 
   const handleLike = useCallback(
     (song: Song) => {
@@ -971,6 +979,7 @@ export const App: React.FC = () => {
       </div>
 
       <YouTubePlayerBar
+        ref={playerBarRef}
         currentSong={currentSong}
         isLiked={currentSong ? likedIds.has(currentSong.videoId) : false}
         isDisliked={currentSong ? dislikedIds.has(currentSong.videoId) : false}

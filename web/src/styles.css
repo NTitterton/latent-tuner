@@ -811,22 +811,41 @@ input[type='range'] {
   right: 16px;
   bottom: 92px;
   width: 280px;
-  height: 158px;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border-bright);
   background: #000;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
-  z-index: 40;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+}
+
+.yt-pip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cyan);
+}
+
+.yt-iframe-wrap {
+  width: 100%;
+  height: 158px;
+  background: #000;
 }
 
 .yt-pip.minimized {
-  width: 1px;
-  height: 1px;
-  opacity: 0.01;
+  /* Keep valid >= 220x124 dimensions so YouTube IFrame API never halts audio playback */
+  width: 220px;
+  transform: translateY(200vh);
+  opacity: 0;
   pointer-events: none;
-  right: 0;
-  bottom: 0;
 }
 
 /* Secondary views (Playlists, Liked, Search) */
@@ -1192,8 +1211,14 @@ input[type='range'] {
 
   .yt-pip {
     right: 10px;
-    bottom: 132px;
-    width: 210px;
-    height: 118px;
+    left: 10px;
+    bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: 340px;
+    margin: 0 auto;
+  }
+
+  .yt-iframe-wrap {
+    height: 175px;
   }
 }
