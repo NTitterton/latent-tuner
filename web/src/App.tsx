@@ -85,6 +85,7 @@ export const App: React.FC = () => {
 
   // Navigation & Player state
   const [nav, setNav] = useState<NavView>('explorer');
+  const [mobilePane, setMobilePane] = useState<'map' | 'tuner' | 'nearby'>('map');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showMetrics, setShowMetrics] = useState(false);
@@ -571,21 +572,23 @@ export const App: React.FC = () => {
         </div>
 
         <div className="hud-pills">
-          <div className="pill cyan" title={statusLabel}>
+          <div className="pill cyan hide-mobile" title={statusLabel}>
             <Compass size={13} />
             <span style={{ maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {statusLabel}
             </span>
           </div>
           <div className="pill">
-            Home Δ <strong>{homeAngleDeg.toFixed(1)}°</strong> (cos {homeSimilarity.toFixed(2)})
+            Home Δ <strong>{homeAngleDeg.toFixed(1)}°</strong>
+            <span className="hide-mobile"> (cos {homeSimilarity.toFixed(2)})</span>
           </div>
           <div className={`pill ${cloudSynced ? 'emerald' : 'amber'}`} title={cloudSynced ? 'Synced with AWS DynamoDB' : 'Local browser cache mode'}>
             {cloudSynced ? <Cloud size={13} /> : <CloudOff size={13} />}
-            {cloudSynced ? 'Synced' : 'Local'}
+            <span className="hide-mobile">{cloudSynced ? 'Synced' : 'Local'}</span>
           </div>
-          <button className="pill-btn" onClick={() => setShowMetrics(true)}>
-            <BarChart3 size={13} /> Model Metrics
+          <button className="pill-btn" onClick={() => setShowMetrics(true)} title="Model Metrics">
+            <BarChart3 size={13} />
+            <span className="hide-mobile">Model Metrics</span>
           </button>
         </div>
       </header>
@@ -623,7 +626,52 @@ export const App: React.FC = () => {
 
         <main style={{ minHeight: 0, overflow: 'hidden' }}>
           {nav === 'explorer' && (
-            <div className="explorer-grid">
+            <div className="explorer-mobile-wrap" style={{ height: '100%' }}>
+              <div className="mobile-subtabs">
+                <button
+                  className={`mobile-subtab ${mobilePane === 'map' ? 'active' : ''}`}
+                  onClick={() => setMobilePane('map')}
+                >
+                  <Compass size={13} /> Map
+                </button>
+                <button
+                  className={`mobile-subtab ${mobilePane === 'tuner' ? 'active' : ''}`}
+                  onClick={() => setMobilePane('tuner')}
+                >
+                  <Sparkles size={13} /> Tuner
+                </button>
+                <button
+                  className={`mobile-subtab ${mobilePane === 'nearby' ? 'active' : ''}`}
+                  onClick={() => setMobilePane('nearby')}
+                >
+                  <Play size={13} /> Nearby ({rankedRecs.length})
+                </button>
+              </div>
+
+              {mobilePane === 'tuner' && rankedRecs[0] && (
+                <div className="mobile-tuner-preview">
+                  <div
+                    className="song-meta"
+                    style={{ flex: 1, cursor: 'pointer' }}
+                    onClick={() => setMobilePane('nearby')}
+                  >
+                    <div style={{ fontSize: 10, color: '#38bdf8', fontFamily: 'var(--mono)' }}>
+                      TOP MATCH · {Math.round(rankedRecs[0].score * 100)}% · {statusLabel}
+                    </div>
+                    <div className="song-title" style={{ fontSize: 12.5 }}>
+                      {rankedRecs[0].song.title} — <span style={{ color: '#8b9bb8', fontWeight: 400 }}>{rankedRecs[0].song.artist}</span>
+                    </div>
+                  </div>
+                  <button
+                    className="btn sm primary"
+                    onClick={() => playSongList(rankedRecs.map((r) => r.song), 0)}
+                  >
+                    <Play size={11} /> Play
+                  </button>
+                </div>
+              )}
+
+              <div className="explorer-grid" data-mobile-pane={mobilePane}>
               <LatentMap
                 songs={songs}
                 clusters={space.clusters}
@@ -771,6 +819,7 @@ export const App: React.FC = () => {
                   )}
                 </div>
               </div>
+            </div>
             </div>
           )}
 
@@ -937,9 +986,41 @@ export const App: React.FC = () => {
         onTeleportToSong={(s) => {
           moveVector(getSongVector(embeddingsRef.current, s.id, dim), `Song: ${s.title}`);
           setNav('explorer');
+          setMobilePane('map');
         }}
         onAddToPlaylist={(s) => setPlaylistModalSong(s)}
       />
+
+      <nav className="mobile-bottom-nav" aria-label="Primary navigation">
+        <button
+          className={`mobile-nav-item ${nav === 'explorer' ? 'active' : ''}`}
+          onClick={() => setNav('explorer')}
+        >
+          <Sparkles size={18} />
+          <span>Explore</span>
+        </button>
+        <button
+          className={`mobile-nav-item ${nav === 'playlists' ? 'active' : ''}`}
+          onClick={() => setNav('playlists')}
+        >
+          <ListMusic size={18} />
+          <span>Playlists</span>
+        </button>
+        <button
+          className={`mobile-nav-item ${nav === 'liked' ? 'active' : ''}`}
+          onClick={() => setNav('liked')}
+        >
+          <Heart size={18} />
+          <span>Liked</span>
+        </button>
+        <button
+          className={`mobile-nav-item ${nav === 'search' ? 'active' : ''}`}
+          onClick={() => setNav('search')}
+        >
+          <Search size={18} />
+          <span>Search</span>
+        </button>
+      </nav>
 
       {playlistModalSong && (
         <div className="modal-backdrop" onClick={() => setPlaylistModalSong(null)}>

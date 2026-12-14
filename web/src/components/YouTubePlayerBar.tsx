@@ -100,6 +100,7 @@ export const YouTubePlayerBar: React.FC<YouTubePlayerBarProps> = ({
   const [volume, setVolume] = useState(80);
   const [muted, setMuted] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   repeatRef.current = repeat;
   onNextRef.current = onNext;
@@ -336,6 +337,146 @@ export const YouTubePlayerBar: React.FC<YouTubePlayerBarProps> = ({
           />
         </div>
       </footer>
+
+      {/* Mobile Compact Mini-Player */}
+      <div className="mobile-player-bar">
+        <div className="mobile-progress-track">
+          <div
+            className="mobile-progress-fill"
+            style={{ width: `${duration > 0 ? Math.min(100, (curTime / duration) * 100) : 0}%` }}
+          />
+        </div>
+        <div className="mobile-player-row">
+          {currentSong ? (
+            <>
+              <img
+                className="mobile-player-art"
+                src={currentSong.thumb}
+                alt={currentSong.title}
+                referrerPolicy="no-referrer"
+                onClick={() => setSheetOpen(true)}
+              />
+              <div className="song-meta" style={{ flex: 1 }} onClick={() => setSheetOpen(true)}>
+                <div className="song-title" style={{ fontSize: 12.5 }}>{currentSong.title}</div>
+                <div className="song-artist" style={{ fontSize: 11 }}>{currentSong.artist}</div>
+              </div>
+              <button
+                className={`icon-btn ${isLiked ? 'liked' : ''}`}
+                title="Like"
+                onClick={() => onLike(currentSong)}
+              >
+                <Heart size={16} fill={isLiked ? 'currentColor' : 'none'} />
+              </button>
+              <button className="play-circle" style={{ width: 34, height: 34 }} onClick={togglePlay}>
+                {isPlaying ? <Pause size={16} /> : <Play size={16} style={{ marginLeft: 2 }} />}
+              </button>
+              <button className="icon-btn" title="Next" onClick={onNext}>
+                <SkipForward size={17} />
+              </button>
+            </>
+          ) : (
+            <>
+              <div style={{ flex: 1, fontSize: 12, color: '#8b9bb8' }}>
+                Tap any track or Play Radio to listen
+              </div>
+              <button className="play-circle" style={{ width: 34, height: 34 }} onClick={onNext}>
+                <Play size={16} style={{ marginLeft: 2 }} />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Expandable Mobile Now-Playing Sheet */}
+      {sheetOpen && currentSong && (
+        <div className="modal-backdrop" onClick={() => setSheetOpen(false)}>
+          <div className="mobile-player-sheet" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <img
+                className="player-art"
+                src={currentSong.thumb}
+                alt={currentSong.title}
+                referrerPolicy="no-referrer"
+              />
+              <div className="song-meta" style={{ flex: 1 }}>
+                <div className="song-title" style={{ fontSize: 15 }}>{currentSong.title}</div>
+                <div className="song-artist" style={{ fontSize: 12.5 }}>{currentSong.artist}</div>
+              </div>
+              <button className="btn sm" onClick={() => setSheetOpen(false)}>Done</button>
+            </div>
+
+            <div className="progress-row" style={{ maxWidth: '100%' }}>
+              <span>{fmtTime(curTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(duration, 1)}
+                step={1}
+                value={Math.min(curTime, Math.max(duration, 1))}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+              />
+              <span>{fmtTime(duration)}</span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'center' }}>
+              <button
+                className="icon-btn"
+                style={{ color: shuffle ? '#38bdf8' : undefined }}
+                onClick={onToggleShuffle}
+              >
+                <Shuffle size={18} />
+              </button>
+              <button className="icon-btn" onClick={onPrev}>
+                <SkipBack size={22} />
+              </button>
+              <button className="play-circle" style={{ width: 48, height: 48 }} onClick={togglePlay}>
+                {isPlaying ? <Pause size={22} /> : <Play size={22} style={{ marginLeft: 2 }} />}
+              </button>
+              <button className="icon-btn" onClick={onNext}>
+                <SkipForward size={22} />
+              </button>
+              <button
+                className="icon-btn"
+                style={{ color: repeat ? '#38bdf8' : undefined }}
+                onClick={onToggleRepeat}
+              >
+                <Repeat size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+              <button className="btn sm" onClick={() => onLike(currentSong)}>
+                <Heart size={13} fill={isLiked ? '#f472b6' : 'none'} color={isLiked ? '#f472b6' : undefined} /> Like
+              </button>
+              <button className="btn sm" onClick={() => onDislike(currentSong)}>
+                <ThumbsDown size={13} color={isDisliked ? '#fb7185' : undefined} /> Skip
+              </button>
+              <button
+                className="btn sm"
+                onClick={() => {
+                  onTeleportToSong(currentSong);
+                  setSheetOpen(false);
+                }}
+              >
+                <Crosshair size={13} /> Jump
+              </button>
+              <button
+                className="btn sm"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onAddToPlaylist(currentSong);
+                }}
+              >
+                <ListPlus size={13} /> List
+              </button>
+            </div>
+
+            <button className="btn sm" onClick={() => setShowVideo((v) => !v)}>
+              <Tv size={13} /> {showVideo ? 'Hide YouTube Video' : 'Show YouTube Video'}
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 };

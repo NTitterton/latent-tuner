@@ -44,6 +44,8 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     panX: 0,
     panY: 0,
   });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
 
   // Track container resizes cleanly so canvas never stretches or goes blank
   useEffect(() => {
@@ -305,6 +307,18 @@ export const LatentMap: React.FC<LatentMapProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 2) {
+      const [p1, p2] = [...pointersRef.current.values()];
+      pinchRef.current = {
+        dist: Math.hypot(p1.x - p2.x, p1.y - p2.y),
+        zoom,
+      };
+      dragRef.current.down = false;
+      dragRef.current.moved = true;
+      return;
+    }
     dragRef.current = {
       down: true,
       moved: false,
@@ -320,10 +334,24 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = [...pointersRef.current.values()];
+      const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      if (pinchRef.current.dist > 10) {
+        const nextZoom = pinchRef.current.zoom * (dist / pinchRef.current.dist);
+        setZoom(Math.max(0.65, Math.min(10, nextZoom)));
+      }
+      return;
+    }
+
     if (dragRef.current.down) {
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
-      if (Math.abs(dx) + Math.abs(dy) > 4) {
+      if (Math.abs(dx) + Math.abs(dy) > 5) {
         dragRef.current.moved = true;
         const scale = Math.min(rect.width, rect.height) * 0.43 * zoom;
         setPan({
@@ -339,9 +367,13 @@ export const LatentMap: React.FC<LatentMapProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     const wasDrag = dragRef.current.moved;
     dragRef.current.down = false;
-    if (wasDrag) return;
+    if (wasDrag || pointersRef.current.size > 0) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -402,6 +434,11 @@ export const LatentMap: React.FC<LatentMapProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={(e) => {
+            pointersRef.current.delete(e.pointerId);
+            if (pointersRef.current.size < 2) pinchRef.current = null;
+            dragRef.current.down = false;
+          }}
           onPointerLeave={() => {
             dragRef.current.down = false;
             setHovered(null);
@@ -410,7 +447,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
         />
 
         <div className="map-overlay-top">
-          <div className="map-chip">
+          <div className="map-chip hide-mobile">
             Click to teleport · Shift+click star to play · Drag to pan · Scroll to zoom
           </div>
           <div className="map-chip">
