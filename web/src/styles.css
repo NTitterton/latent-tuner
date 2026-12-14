@@ -137,8 +137,16 @@ button {
 /* Main workspace */
 .workspace {
   display: grid;
-  grid-template-columns: 188px 1fr;
+  grid-template-columns: 172px minmax(0, 1fr);
   min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.workspace > main {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -223,7 +231,9 @@ button {
 /* Explorer Grid */
 .explorer-grid {
   display: grid;
-  grid-template-columns: 1.15fr 370px 1fr;
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 345px) minmax(270px, 1fr);
+  height: 100%;
+  width: 100%;
   min-height: 0;
   overflow: hidden;
 }
@@ -232,6 +242,7 @@ button {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
   border-right: 1px solid var(--border);
 }
@@ -884,8 +895,8 @@ input[type='range'] {
 
 @media (max-width: 1200px) {
   .explorer-grid {
-    grid-template-columns: 1fr 330px;
-    grid-template-rows: 46% 54%;
+    grid-template-columns: minmax(0, 1fr) 330px;
+    grid-template-rows: 50% 50%;
   }
   .explorer-grid > .pane:first-child {
     grid-column: 1 / 2;

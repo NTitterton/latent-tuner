@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LocateFixed, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Crosshair, LocateFixed, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ClusterInfo, RankedSong, Song, TrailPoint } from '../types';
 
 interface LatentMapProps {
@@ -33,6 +33,8 @@ export const LatentMap: React.FC<LatentMapProps> = ({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [viewSize, setViewSize] = useState({ w: 0, h: 0 });
+  const [showLabels, setShowLabels] = useState(true);
   const [hovered, setHovered] = useState<{ song: Song; sx: number; sy: number } | null>(null);
   const dragRef = useRef<{ down: boolean; moved: boolean; startX: number; startY: number; panX: number; panY: number }>({
     down: false,
@@ -43,10 +45,23 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     panY: 0,
   });
 
+  // Track container resizes cleanly so canvas never stretches or goes blank
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const update = () => {
+      setViewSize({ w: wrap.clientWidth, h: wrap.clientHeight });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
+
   const clusterColor = (cid: number) => clusters[cid]?.color ?? '#38bdf8';
 
   const toScreen = (mx: number, my: number, w: number, h: number) => {
-    const scale = Math.min(w, h) * 0.44 * zoom;
+    const scale = Math.min(w, h) * 0.43 * zoom;
     return {
       sx: w * 0.5 + (mx + pan.x) * scale,
       sy: h * 0.5 - (my + pan.y) * scale,
@@ -54,11 +69,16 @@ export const LatentMap: React.FC<LatentMapProps> = ({
   };
 
   const toMap = (sx: number, sy: number, w: number, h: number) => {
-    const scale = Math.min(w, h) * 0.44 * zoom;
+    const scale = Math.min(w, h) * 0.43 * zoom;
     return {
       mx: (sx - w * 0.5) / scale - pan.x,
       my: -(sy - h * 0.5) / scale - pan.y,
     };
+  };
+
+  const centerOnActive = () => {
+    setZoom((z) => Math.max(z, 2.2));
+    setPan({ x: -activePos.x, y: -activePos.y });
   };
 
   useEffect(() => {
@@ -69,6 +89,8 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     const dpr = window.devicePixelRatio || 1;
     const w = wrap.clientWidth;
     const h = wrap.clientHeight;
+    if (w < 10 || h < 10) return;
+
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
     const ctx = canvas.getContext('2d');
@@ -77,10 +99,10 @@ export const LatentMap: React.FC<LatentMapProps> = ({
 
     // Subtle radar grid
     ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
     ctx.lineWidth = 1;
     const center = toScreen(0, 0, w, h);
-    const unitR = Math.min(w, h) * 0.44 * zoom;
+    const unitR = Math.min(w, h) * 0.43 * zoom;
     for (const rFrac of [0.33, 0.66, 1.0]) {
       ctx.beginPath();
       ctx.arc(center.sx, center.sy, unitR * rFrac, 0, Math.PI * 2);
@@ -93,60 +115,38 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     ctx.lineTo(center.sx, h);
     ctx.stroke();
 
-    const topRecIds = new Set(topRecs.slice(0, 14).map((r) => r.song.id));
+    const nearbyRecs = topRecs.slice(0, 18);
+    const topRecIds = new Set(nearbyRecs.map((r) => r.song.id));
 
-    // Draw all catalog songs
+    // Pass 1: Background catalog stars (subtly dimmed so nearby + liked + user pop!)
     for (let i = 0; i < songs.length; i++) {
       const s = songs[i];
+      if (topRecIds.has(s.id) || s.videoId === currentVideoId) continue;
       const { sx, sy } = toScreen(s.x, s.y, w, h);
-      if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+      if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
 
       const isLiked = s.isLiked || likedVideoIds.has(s.videoId);
-      const isRec = topRecIds.has(s.id);
-      const isPlaying = s.videoId === currentVideoId;
-
       ctx.fillStyle = clusterColor(s.cluster);
-      ctx.globalAlpha = isRec || isLiked || isPlaying ? 0.95 : 0.42;
-      const radius = isPlaying ? 5.2 : isRec ? 3.5 : isLiked ? 2.9 : 1.9;
-
+      ctx.globalAlpha = isLiked ? 0.8 : 0.3;
+      const r = isLiked ? 2.6 : 1.6;
       ctx.beginPath();
-      ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fill();
 
       if (isLiked) {
-        ctx.globalAlpha = 0.85;
+        ctx.globalAlpha = 0.75;
         ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(sx, sy, radius + 2, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      if (isPlaying) {
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sx, sy, radius + 3.5, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r + 1.8, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
     ctx.globalAlpha = 1;
 
-    // Draw radial affinity lines from active cursor to top 10 recs
-    const activeSc = toScreen(activePos.x, activePos.y, w, h);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
-    ctx.lineWidth = 1;
-    for (const r of topRecs.slice(0, 10)) {
-      const sp = toScreen(r.song.x, r.song.y, w, h);
-      ctx.beginPath();
-      ctx.moveTo(activeSc.sx, activeSc.sy);
-      ctx.lineTo(sp.sx, sp.sy);
-      ctx.stroke();
-    }
-
-    // Draw movement breadcrumb trail
+    // Pass 2: Movement breadcrumb trail
     if (trail.length > 1) {
-      ctx.strokeStyle = 'rgba(167, 139, 250, 0.72)';
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.8)';
       ctx.lineWidth = 1.8;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -159,8 +159,75 @@ export const LatentMap: React.FC<LatentMapProps> = ({
       ctx.setLineDash([]);
     }
 
+    // Pass 3: Glowing spokes & dots for the top 18 nearby recommended songs!
+    const activeSc = toScreen(activePos.x, activePos.y, w, h);
+    for (let idx = 0; idx < nearbyRecs.length; idx++) {
+      const s = nearbyRecs[idx].song;
+      const sp = toScreen(s.x, s.y, w, h);
+
+      // Spoke line from YOU to nearby song
+      ctx.strokeStyle = idx < 6 ? 'rgba(56, 189, 248, 0.45)' : 'rgba(56, 189, 248, 0.2)';
+      ctx.lineWidth = idx < 6 ? 1.3 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(activeSc.sx, activeSc.sy);
+      ctx.lineTo(sp.sx, sp.sy);
+      ctx.stroke();
+
+      // Halo + bright dot
+      const dotR = idx < 6 ? 5 : 4;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+      ctx.beginPath();
+      ctx.arc(sp.sx, sp.sy, dotR + 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = clusterColor(s.cluster);
+      ctx.beginPath();
+      ctx.arc(sp.sx, sp.sy, dotR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(sp.sx, sp.sy, dotR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Crisp label for top 6 closest recommendations
+      if (showLabels && idx < 6) {
+        const shortTitle = s.title.length > 20 ? `${s.title.slice(0, 19)}…` : s.title;
+        ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
+        const tw = ctx.measureText(shortTitle).width;
+        const lx = sp.sx + 9;
+        const ly = sp.sy + 3;
+        ctx.fillStyle = 'rgba(8, 12, 20, 0.78)';
+        ctx.fillRect(lx - 3, ly - 10, tw + 6, 14);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText(shortTitle, lx, ly);
+      }
+    }
+
+    // Highlight currently playing song if set
+    if (currentVideoId) {
+      const playing = songs.find((s) => s.videoId === currentVideoId);
+      if (playing) {
+        const sp = toScreen(playing.x, playing.y, w, h);
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     // Home vector beacon
     const homeSc = toScreen(homePos.x, homePos.y, w, h);
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.2)';
+    ctx.beginPath();
+    ctx.arc(homeSc.sx, homeSc.sy, 13, 0, Math.PI * 2);
+    ctx.fill();
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -168,34 +235,40 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     ctx.stroke();
     ctx.fillStyle = '#f472b6';
     ctx.beginPath();
-    ctx.arc(homeSc.sx, homeSc.sy, 3.5, 0, Math.PI * 2);
+    ctx.arc(homeSc.sx, homeSc.sy, 3.8, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = '600 10px ui-monospace, monospace';
-    ctx.fillText('HOME', homeSc.sx + 10, homeSc.sy + 3);
+    ctx.font = '700 10px ui-monospace, monospace';
+    ctx.fillStyle = '#f9a8d4';
+    ctx.fillText('HOME', homeSc.sx + 11, homeSc.sy + 3);
 
-    // Active tuned user vector crosshair
+    // Active tuned user vector crosshair (YOU)
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.beginPath();
+    ctx.arc(activeSc.sx, activeSc.sy, 18, 0, Math.PI * 2);
+    ctx.fill();
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.arc(activeSc.sx, activeSc.sy, 11, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(activeSc.sx - 16, activeSc.sy);
+    ctx.moveTo(activeSc.sx - 17, activeSc.sy);
     ctx.lineTo(activeSc.sx - 6, activeSc.sy);
     ctx.moveTo(activeSc.sx + 6, activeSc.sy);
-    ctx.lineTo(activeSc.sx + 16, activeSc.sy);
-    ctx.moveTo(activeSc.sx, activeSc.sy - 16);
+    ctx.lineTo(activeSc.sx + 17, activeSc.sy);
+    ctx.moveTo(activeSc.sx, activeSc.sy - 17);
     ctx.lineTo(activeSc.sx, activeSc.sy - 6);
     ctx.moveTo(activeSc.sx, activeSc.sy + 6);
-    ctx.lineTo(activeSc.sx, activeSc.sy + 16);
+    ctx.lineTo(activeSc.sx, activeSc.sy + 17);
     ctx.stroke();
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(activeSc.sx, activeSc.sy, 3.5, 0, Math.PI * 2);
+    ctx.arc(activeSc.sx, activeSc.sy, 4.2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = '700 10px ui-monospace, monospace';
-    ctx.fillText('YOU', activeSc.sx + 14, activeSc.sy - 8);
-  }, [songs, clusters, homePos, activePos, trail, topRecs, likedVideoIds, currentVideoId, zoom, pan]);
+    ctx.font = '700 11px ui-monospace, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('YOU', activeSc.sx + 15, activeSc.sy - 9);
+  }, [songs, clusters, homePos, activePos, trail, topRecs, likedVideoIds, currentVideoId, zoom, pan, viewSize, showLabels]);
 
   const findNearestSong = (sx: number, sy: number): Song | null => {
     const wrap = wrapRef.current;
@@ -203,7 +276,20 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     const w = wrap.clientWidth;
     const h = wrap.clientHeight;
     let best: Song | null = null;
-    let bestD2 = 144; // 12px radius
+    let bestD2 = 169; // 13px radius
+    // Prioritize hovering top nearby recommendations first
+    const top18 = topRecs.slice(0, 18).map((r) => r.song);
+    for (const s of top18) {
+      const sc = toScreen(s.x, s.y, w, h);
+      const dx = sc.sx - sx;
+      const dy = sc.sy - sy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = s;
+      }
+    }
+    if (best) return best;
     for (let i = 0; i < songs.length; i++) {
       const s = songs[i];
       const sc = toScreen(s.x, s.y, w, h);
@@ -239,7 +325,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
       const dy = e.clientY - dragRef.current.startY;
       if (Math.abs(dx) + Math.abs(dy) > 4) {
         dragRef.current.moved = true;
-        const scale = Math.min(rect.width, rect.height) * 0.44 * zoom;
+        const scale = Math.min(rect.width, rect.height) * 0.43 * zoom;
         setPan({
           x: dragRef.current.panX + dx / scale,
           y: dragRef.current.panY - dy / scale,
@@ -272,7 +358,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setZoom((z) => Math.max(0.65, Math.min(8, z * factor)));
+    setZoom((z) => Math.max(0.65, Math.min(10, z * factor)));
   };
 
   return (
@@ -280,13 +366,27 @@ export const LatentMap: React.FC<LatentMapProps> = ({
       <div className="pane-header">
         <div className="pane-title">
           <LocateFixed size={14} color="#38bdf8" />
-          256-D Latent Constellation (2D Projection)
+          256-D Latent Constellation
         </div>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button className="icon-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(8, z * 1.25))}>
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <button
+            className="btn sm"
+            title="Zoom in and center on your current position"
+            onClick={centerOnActive}
+          >
+            <Crosshair size={12} /> Focus Me
+          </button>
+          <button
+            className="btn sm"
+            title="Toggle nearby song labels"
+            onClick={() => setShowLabels((v) => !v)}
+          >
+            {showLabels ? 'Labels On' : 'Labels Off'}
+          </button>
+          <button className="icon-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(10, z * 1.3))}>
             <ZoomIn size={14} />
           </button>
-          <button className="icon-btn" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.65, z / 1.25))}>
+          <button className="icon-btn" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.65, z / 1.3))}>
             <ZoomOut size={14} />
           </button>
           <button className="icon-btn" title="Reset view" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>
@@ -311,9 +411,10 @@ export const LatentMap: React.FC<LatentMapProps> = ({
 
         <div className="map-overlay-top">
           <div className="map-chip">
-            Click anywhere to teleport · Shift+click star to play · Drag to pan · Scroll to zoom
+            Click to teleport · Shift+click star to play · Drag to pan · Scroll to zoom
           </div>
           <div className="map-chip">
+            <span style={{ color: '#e0f2fe' }}>◉</span> Nearby 18
             <span style={{ color: '#fbbf24' }}>●</span> Liked
             <span style={{ color: '#f472b6' }}>◉</span> Home
             <span style={{ color: '#38bdf8' }}>⊕</span> You
@@ -324,7 +425,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
           <div
             className="map-tooltip"
             style={{
-              left: Math.min(hovered.sx + 14, (wrapRef.current?.clientWidth ?? 400) - 245),
+              left: Math.min(hovered.sx + 14, Math.max(10, (wrapRef.current?.clientWidth ?? 400) - 245)),
               top: Math.max(10, hovered.sy - 62),
             }}
           >
@@ -357,3 +458,4 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     </div>
   );
 };
+
