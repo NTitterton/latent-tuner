@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Ephemeral GPU runner stack (g5.2xlarge A10G in us-west-2) for Latent Tuner CLAP audio & v2 multimodal training
+
+Parameters:
+  DataBucketName:
+    Type: String
+    Description: Private S3 DataBucket name in us-east-1 holding snapshots and output artifacts.
+  RunId:
+    Type: String
+    Description: Unique run ID prefix in S3 (runs/<RunId>/).
+  AmiId:
+    Type: String
+    Default: ami-0ca70308d230e8a6e
+    Description: Deep Learning OSS Nvidia Driver AMI GPU PyTorch 2.7 (Ubuntu 22.04) in us-west-2.
+  InstanceType:
+    Type: String
+    Default: g5.2xlarge
+    Description: GPU instance type (A10G 24GB VRAM, 8 vCPUs, 32GB RAM).
+  VpcId:
+    Type: String
+    Default: vpc-21106f47
+    Description: Default VPC in us-west-2.
+
+Resources:
+  TrainSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Egress-only security group for ephemeral GPU training job (zero inbound ports)
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+
+  TrainRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: DataBucketAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub 'arn:aws:s3:::${DataBucketName}'
+                  - !Sub 'arn:aws:s3:::${DataBucketName}/*'
+
+  TrainProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref TrainRole
+
+  GpuInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref TrainProfile
+      SecurityGroupIds:
+        - !Ref TrainSg
+      InstanceInitiatedShutdownBehavior: terminate
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 90
+            VolumeType: gp3
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'latent-tuner-gpu-${RunId}'
+      UserData:
+        Fn::Base64: !Sub |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec > >(tee -a /var/log/latent-train.log) 2>&1
+
+          BUCKET="${DataBucketName}"
+          RUN_ID="${RunId}"
+          S3_RUN="s3://${DataBucketName}/runs/${RunId}"
+
+          finish() {
+            local rc=$?
+            echo "=== FINISHING (exit=${!rc}) at $(date -u) ==="
+            local st="failed"
+            if [ "${!rc}" -eq 0 ]; then st="done"; fi
+            echo "{\"status\": \"${!st}\", \"exitCode\": ${!rc}, \"finishedAt\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > /tmp/status.json
+            if [ -f /opt/latent-tuner/artifacts/audio/preview_urls.json ]; then
+              aws s3 cp /opt/latent-tuner/artifacts/audio/preview_urls.json "s3://${!BUCKET}/snapshots/v2/audio/preview_urls.json" --region us-east-1 || true
+            fi
+            aws s3 cp /var/log/latent-train.log "${!S3_RUN}/train.log" --region us-east-1 || true
+            aws s3 cp /tmp/status.json "${!S3_RUN}/status.json" --region us-east-1 || true
+            shutdown -h now
+          }
+          trap finish EXIT
+
+          # Heartbeat log uploader every 45s so progress is visible in S3
+          (while true; do sleep 45; aws s3 cp /var/log/latent-train.log "${!S3_RUN}/train.log" --region us-east-1 >/dev/null 2>&1 || true; done) &
+
+          echo "=== BOOTED $(hostname) at $(date -u) ==="
+          nvidia-smi
+
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq ffmpeg
+
+          mkdir -p /opt/latent-tuner/data/raw /opt/latent-tuner/data/public /opt/latent-tuner/artifacts
+          cd /opt/latent-tuner
+
+          echo "=== Downloading code & v2 datasets from S3 ==="
+          aws s3 cp "${!S3_RUN}/code.tar.gz" code.tar.gz --region us-east-1
+          tar -xzf code.tar.gz
+          aws s3 cp "s3://${!BUCKET}/snapshots/v2/public/lastfm_2k.json" data/public/lastfm_2k.json --region us-east-1
+          aws s3 cp "s3://${!BUCKET}/snapshots/v2/public/listenbrainz_2026.json" data/public/listenbrainz_2026.json --region us-east-1
+          aws s3 cp "s3://${!BUCKET}/snapshots/v2/ytm/ytm_catalog.json" data/raw/ytm_catalog.json --region us-east-1
+          aws s3 cp "${!S3_RUN}/user_library.json" data/raw/user_library.json --region us-east-1
+
+          # Download any cached audio embeddings if present
+          aws s3 sync "s3://${!BUCKET}/snapshots/v2/audio/" artifacts/audio/ --region us-east-1 || true
+
+          # Use DLAMI PyTorch venv
+          PY="$(command -v python3)"
+          if [ -x /opt/pytorch/bin/python ]; then
+            PY="/opt/pytorch/bin/python"
+          elif [ -x /opt/conda/envs/pytorch/bin/python ]; then
+            PY="/opt/conda/envs/pytorch/bin/python"
+          fi
+          echo "Using Python: ${!PY} ($(${!PY} --version))"
+
+          ${!PY} -m pip install -q --upgrade pip
+          ${!PY} -m pip install -q httpx tqdm scikit-learn scipy pydantic transformers sentence-transformers ytmusicapi
+          ${!PY} -m pip install -q --no-deps -e .
+
+          echo "=== STEP 2: LAION-CLAP Audio Embedding Extraction ==="
+          if [ ! -f artifacts/audio/clap_embeddings.npy ]; then
+            ${!PY} -m latent_tuner.cli embed-audio --max-lookup-minutes 12 --max-artist-queries 5000
+            aws s3 sync artifacts/audio/ "s3://${!BUCKET}/snapshots/v2/audio/" --region us-east-1
+          else
+            echo "Reusing cached CLAP embeddings from S3."
+          fi
+
+          echo "=== STEP 3: Full-Scale Multimodal 256-D Training & Evaluation ==="
+          ${!PY} -m latent_tuner.cli train-v2 --epochs 65 --batch-size 512
+
+          echo "=== Uploading trained artifacts to S3 ==="
+          aws s3 sync artifacts/ "${!S3_RUN}/artifacts/" --exclude "audio/*" --region us-east-1
+          aws s3 sync artifacts/ "s3://${!BUCKET}/snapshots/v2/artifacts/" --exclude "audio/*" --region us-east-1
+          echo "=== GPU PIPELINE COMPLETE ==="
+
+Outputs:
+  InstanceId:
+    Value: !Ref GpuInstance

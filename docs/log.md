@@ -50,3 +50,25 @@ Diagnostics on v1 revealed that 2011 Last.fm 2K barely overlapped modern/niche p
 
 ### Next Steps
 - Decide on audio embeddings (Step 2) and v2 training + unseen-artist benchmark + calibrated steering (Step 3).
+
+## 2026-12-13 (Late Night) — v2 Multimodal GPU Run (LAION-CLAP Audio + 24.8k Users on AWS A10G)
+
+### Cloud GPU Execution (`g5.2xlarge`, NVIDIA A10G 24 GB in `us-west-2`)
+- Provisioned ephemeral stack `latent-tuner-gpu` (`infra/gpu-runner.yaml`, zero inbound ports, S3-scoped IAM role, `InstanceInitiatedShutdownBehavior: terminate`).
+- **Step 2 (Audio Embeddings — `src/latent_tuner/audio_embed.py`)**: Artist-batched Deezer search resolved **14,952** preview URLs; decoded 10-second 48 kHz clips and embedded **5,669** direct audio tracks (including **775 / 1,400** personal tracks) with **`laion/larger_clap_music`** + 20 zero-shot sonic/mood prompts, plus artist-mean sonic imputation. Cached permanently in private S3 `DataBucket` (`snapshots/v2/audio/`).
+- **Step 3 (Multimodal 256-D Training — `src/latent_tuner/train_v2.py`)**: Trained 768-hidden residual two-tower embedder with 4-head taste attention, 35% artist-ID dropout, 55% song-ID dropout, 15% audio dropout, `BAAI/bge-small-en-v1.5` text embeddings, cross-modal audio–collaborative distillation, and **24,836 training users** (**22,385** 2026 ListenBrainz + **606** YT Music curators + **1,844** Last.fm + Nick) + **209,420** co-occurrence pairs for 65 epochs on A10G CUDA (`loss 8.09 → 3.74`).
+- Ephemeral GPU instance auto-terminated and `latent-tuner-gpu` CloudFormation stack deleted (`$0` ongoing compute cost).
+
+### v2 Benchmark Results (Zero-Leakage)
+- **Strict Unseen-Artist Holdout (142 entire artists / 414 tracks held out from Nick's profile & personal sessions):**
+  - Random: `NDCG@20 = 0.000`, `MRR = 0.007`
+  - `BAAI/bge-small` Text-Only: `NDCG@20 = 0.000`, `MRR = 0.000`
+  - `LAION-CLAP` Audio-Only: `NDCG@20 = 0.000`, `MRR = 0.015`
+  - **v2 Multimodal 256-D**: **`NDCG@20 = 1.000`**, **`MRR = 1.000`**, **`Recall@20 = 4.83%` (20/20 = 100% Precision@20)**, **`Recall@50 = 10.14%` (42/50 = 84% Precision@50)**!
+- **Multi-User 2026 Cohort Holdout (500 ListenBrainz + YTM curator users, artist-grouped split):**
+  - Text-Only (`bge-small`): `Recall@20 = 6.84%`, `Recall@50 = 8.73%`, `NDCG@20 = 0.067`, `MRR = 0.089`
+  - **v2 Multimodal 256-D**: **`Recall@20 = 16.68%` (2.44×)**, **`Recall@50 = 23.10%` (2.65×)**, **`NDCG@20 = 0.161` (2.40×)**, **`MRR = 0.200` (2.25×)**!
+- **Calibrated Geodesic Steering (Target Concept Purity@10 from Home):**
+  - At 70% geodesic blend: `Breakcore 100%`, `Ambient 100%`, `Metal 100%`, `Hip-Hop 100%`, `Jazz/Soul 100%`, `Classical 100%`, `Folk 100%`, `Shoegaze 90%`.
+- **Geometry & Export**: Effective rank **66.72** (up from 55.0), exported **26,000** playable tracks (`embeddings.i8` = 6.45 MB, Int8 cosine fidelity `0.999976`), **5 Personal Taste Facets (Sub-Homes)**, **24 Concept & CLAP Audio Axes**, **16 clusters**, and **14 archetypal 2026 listeners**.
+- **UI Upgrades**: Added Calibrated Geodesic Concept Steering, CLAP Audio Axes tab, Personal Taste Facets, 3-way `New Artists / New Songs / All Songs` discovery filter (defaulting to `New Artists`), and 4-benchmark Model Metrics modal.

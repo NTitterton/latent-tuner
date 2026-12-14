@@ -23,6 +23,7 @@ import type {
   LatentBookmark,
   PcaAxis,
   Song,
+  TasteFacet,
 } from '../types';
 
 type ControlTab = 'perturb' | 'axes' | 'teleport' | 'slerp' | 'bookmarks';
@@ -30,6 +31,7 @@ type ControlTab = 'perturb' | 'axes' | 'teleport' | 'slerp' | 'bookmarks';
 interface LatentControlsProps {
   activeVec: Float32Array;
   homeVec: Float32Array;
+  tasteFacets: TasteFacet[];
   pcaAxes: PcaAxis[];
   conceptAxes: ConceptAxis[];
   clusters: ClusterInfo[];
@@ -43,6 +45,7 @@ interface LatentControlsProps {
   onOrthogonalPerturb: (angleDeg: number) => void;
   onRepelCurrent: (strength: number) => void;
   onSteerAxis: (axisVec: number[], delta: number, label: string) => void;
+  onSteerConcept: (axis: ConceptAxis, direction: 1 | -1, step: number) => void;
   onResetHome: () => void;
   onUndo: () => void;
   onToggleLiveGravity: () => void;
@@ -62,6 +65,7 @@ interface LatentControlsProps {
 export const LatentControls: React.FC<LatentControlsProps> = ({
   activeVec,
   homeVec,
+  tasteFacets,
   pcaAxes,
   conceptAxes,
   clusters,
@@ -75,6 +79,7 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
   onOrthogonalPerturb,
   onRepelCurrent,
   onSteerAxis,
+  onSteerConcept,
   onResetHome,
   onUndo,
   onToggleLiveGravity,
@@ -93,9 +98,18 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
   const [tab, setTab] = useState<ControlTab>('perturb');
   const [epsilon, setEpsilon] = useState(0.25);
   const [orthoDeg, setOrthoDeg] = useState(25);
-  const [axisStep, setAxisStep] = useState(0.22);
-  const [axisMode, setAxisMode] = useState<'concept' | 'pca'>('concept');
+  const [axisStep, setAxisStep] = useState(0.32);
+  const [axisMode, setAxisMode] = useState<'genre' | 'audio' | 'pca'>('genre');
   const [teleportQuery, setTeleportQuery] = useState('');
+
+  const genreAxes = useMemo(
+    () => conceptAxes.filter((a) => a.kind !== 'audio'),
+    [conceptAxes],
+  );
+  const audioAxes = useMemo(
+    () => conceptAxes.filter((a) => a.kind === 'audio'),
+    [conceptAxes],
+  );
 
   // Slerp state
   const [slerpTargetKey, setSlerpTargetKey] = useState<string>('antipode');
@@ -302,6 +316,35 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
               </p>
             </div>
 
+            {tasteFacets.length > 0 && (
+              <div className="control-card">
+                <h4>Your Taste Facets (Sub-Homes)</h4>
+                <p className="control-desc">
+                  Start exploring from one of the distinct musical facets inside your YouTube Music library.
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {tasteFacets.map((f) => (
+                    <button
+                      key={f.id}
+                      className="btn sm"
+                      style={{ justifyContent: 'space-between', textAlign: 'left', padding: '6px 9px' }}
+                      onClick={() => onTeleportVector(f.vector, `Facet: ${f.name}`)}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{f.name}</div>
+                        <div style={{ fontSize: 10, color: '#8b9bb8', fontWeight: 400 }}>
+                          {f.topArtists.slice(0, 3).join(', ')}
+                        </div>
+                      </div>
+                      <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: '#5d6d89' }}>
+                        {f.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="control-card">
               <h4>Quick Jumps</h4>
               <div className="btn-grid">
@@ -319,32 +362,41 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
         {tab === 'axes' && (
           <>
             <div className="control-card">
-              <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+              <div style={{ display: 'flex', gap: 5, marginBottom: 10 }}>
                 <button
-                  className={`btn sm ${axisMode === 'concept' ? 'primary' : ''}`}
+                  className={`btn sm ${axisMode === 'genre' ? 'primary' : ''}`}
                   style={{ flex: 1 }}
-                  onClick={() => setAxisMode('concept')}
+                  onClick={() => setAxisMode('genre')}
                 >
-                  <Sliders size={12} /> Semantic Concepts ({conceptAxes.length})
+                  <Sliders size={11} /> Genres ({genreAxes.length})
                 </button>
+                {audioAxes.length > 0 && (
+                  <button
+                    className={`btn sm ${axisMode === 'audio' ? 'primary' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={() => setAxisMode('audio')}
+                  >
+                    Audio ({audioAxes.length})
+                  </button>
+                )}
                 <button
                   className={`btn sm ${axisMode === 'pca' ? 'primary' : ''}`}
                   style={{ flex: 1 }}
                   onClick={() => setAxisMode('pca')}
                 >
-                  Raw PCA ({pcaAxes.length})
+                  PCA ({pcaAxes.length})
                 </button>
               </div>
               <div className="slider-row" style={{ marginBottom: 2 }}>
                 <div className="slider-header">
-                  <span>Nudge Step Size (δ)</span>
-                  <span className="slider-val">{axisStep.toFixed(2)}</span>
+                  <span>{axisMode === 'pca' ? 'PCA Step Size (δ)' : 'Geodesic Blend Step'}</span>
+                  <span className="slider-val">{Math.round(axisStep * 100)}%</span>
                 </div>
                 <input
                   type="range"
-                  min={0.08}
-                  max={0.5}
-                  step={0.02}
+                  min={0.1}
+                  max={0.65}
+                  step={0.05}
                   value={axisStep}
                   onChange={(e) => setAxisStep(Number(e.target.value))}
                 />
@@ -352,8 +404,8 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
             </div>
 
             <div className="control-card">
-              {axisMode === 'concept'
-                ? conceptAxes.map((ax) => (
+              {axisMode !== 'pca'
+                ? (axisMode === 'audio' ? audioAxes : genreAxes).map((ax) => (
                     <div className="axis-row" key={ax.id}>
                       <div>
                         <div className="axis-label">
@@ -363,20 +415,20 @@ export const LatentControls: React.FC<LatentControlsProps> = ({
                           </span>
                         </div>
                         <div className="axis-poles">{ax.examples[0] ?? ''}</div>
-                        {renderProjBar(ax.vector)}
+                        {renderProjBar(ax.centroid ?? ax.vector)}
                       </div>
                       <div className="axis-btns">
                         <button
                           className="nudge-btn"
                           title={`Move away from ${ax.name}`}
-                          onClick={() => onSteerAxis(ax.vector, -axisStep, `− ${ax.name}`)}
+                          onClick={() => onSteerConcept(ax, -1, axisStep)}
                         >
                           −
                         </button>
                         <button
                           className="nudge-btn"
-                          title={`Move toward ${ax.name}`}
-                          onClick={() => onSteerAxis(ax.vector, axisStep, `+ ${ax.name}`)}
+                          title={`Blend toward ${ax.name}`}
+                          onClick={() => onSteerConcept(ax, 1, axisStep)}
                         >
                           +
                         </button>

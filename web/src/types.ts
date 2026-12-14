@@ -13,6 +13,7 @@ export interface Song {
   y: number;
   inLibrary: boolean;
   isLiked: boolean;
+  hasAudio?: boolean;
 }
 
 export interface PcaPole {
@@ -33,9 +34,19 @@ export interface PcaAxis {
 export interface ConceptAxis {
   id: string;
   name: string;
+  kind?: 'genre' | 'audio';
   auc: number;
   count: number;
   examples: string[];
+  vector: number[];
+  centroid?: number[];
+}
+
+export interface TasteFacet {
+  id: string;
+  name: string;
+  count: number;
+  topArtists: string[];
   vector: number[];
 }
 
@@ -95,19 +106,23 @@ export interface EvalMetrics {
 export interface SpaceData {
   dim: number;
   homeVector: number[];
+  tasteFacets?: TasteFacet[];
   pcaAxes: PcaAxis[];
   conceptAxes: ConceptAxis[];
   clusters: ClusterInfo[];
   archetypes: ArchetypeListener[];
   importedPlaylists: ImportedPlaylist[];
   metrics: {
+    version?: string;
     dim: number;
     epochs: number;
     device: string;
     dataset: Record<string, number>;
     geometry: Record<string, number>;
+    evalNickUnseenArtist?: Record<string, EvalMetrics>;
     evalNickHeldOut: Record<string, EvalMetrics>;
     evalMultiUserCohort: Record<string, EvalMetrics>;
+    evalSteeringCalibration?: Record<string, { purity10_at_45pct: number; purity10_at_70pct: number }>;
   };
 }
 

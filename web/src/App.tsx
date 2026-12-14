@@ -73,7 +73,7 @@ export const App: React.FC = () => {
   const [activeVec, setActiveVec] = useState<Float32Array>(new Float32Array(0));
   const [trail, setTrail] = useState<TrailPoint[]>([]);
   const [statusLabel, setStatusLabel] = useState('Home Vector (Your YouTube Music Taste)');
-  const [discoverOnly, setDiscoverOnly] = useState(true);
+  const [discoverMode, setDiscoverMode] = useState<'new_artists' | 'new_songs' | 'all'>('new_artists');
   const [liveGravity, setLiveGravity] = useState(false);
 
   // Synced user state (DynamoDB + local fallback)
@@ -164,7 +164,7 @@ export const App: React.FC = () => {
         setCloudSynced(stateRes.synced);
         if (remote.cursor) {
           setLiveGravity(remote.cursor.liveGravity);
-          setDiscoverOnly(remote.cursor.discoverOnly);
+          setDiscoverMode(remote.cursor.discoverOnly ? 'new_artists' : 'all');
         }
         setLoading(false);
       } catch (err) {
@@ -192,10 +192,10 @@ export const App: React.FC = () => {
       cursor: {
         activeVector: Array.from(activeVec),
         liveGravity,
-        discoverOnly,
+        discoverOnly: discoverMode !== 'all',
       },
     });
-  }, [loading, likedIds, dislikedIds, customPlaylists, bookmarks, activeVec, liveGravity, discoverOnly]);
+  }, [loading, likedIds, dislikedIds, customPlaylists, bookmarks, activeVec, liveGravity, discoverMode]);
 
   // Debounced cursor sync to DynamoDB
   const scheduleCursorSync = useCallback(
@@ -226,15 +226,31 @@ export const App: React.FC = () => {
     return projectVectorTo2D(activeVec, embeddingsRef.current, songs, dim);
   }, [embReady, activeVec, songs, dim]);
 
+  const knownArtists = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of songs) {
+      if (s.inLibrary || s.isLiked || likedIds.has(s.videoId)) {
+        for (const part of s.artist.split(',')) {
+          const clean = part.trim().toLowerCase();
+          if (clean) set.add(clean);
+        }
+      }
+    }
+    return set;
+  }, [songs, likedIds]);
+
   const rankedRecs = useMemo(() => {
     if (!embReady || activeVec.length === 0) return [];
     return rankCatalog(activeVec, homeVec, embeddingsRef.current, songs, dim, {
       topK: 80,
-      discoverOnly,
+      discoverOnly: discoverMode !== 'all',
+      newArtistsOnly: discoverMode === 'new_artists',
+      knownArtists,
       likedVideoIds: likedIds,
       dislikedVideoIds: dislikedIds,
+      maxPerArtist: 2,
     });
-  }, [embReady, activeVec, homeVec, songs, dim, discoverOnly, likedIds, dislikedIds]);
+  }, [embReady, activeVec, homeVec, songs, dim, discoverMode, knownArtists, likedIds, dislikedIds]);
 
   const homeSimilarity = useMemo(
     () => (activeVec.length && homeVec.length ? dot(activeVec, homeVec) : 1),
@@ -254,9 +270,9 @@ export const App: React.FC = () => {
         const pt = projectVectorTo2D(unit, embeddingsRef.current, songs, dim);
         setTrail((prev) => [...prev.slice(-24), { x: pt.x, y: pt.y, label, vector: unit }]);
       }
-      scheduleCursorSync(unit, liveGravity, discoverOnly);
+      scheduleCursorSync(unit, liveGravity, discoverMode !== 'all');
     },
-    [embReady, songs, dim, scheduleCursorSync, liveGravity, discoverOnly],
+    [embReady, songs, dim, scheduleCursorSync, liveGravity, discoverMode],
   );
 
   const currentSong = queueIdx >= 0 && queueIdx < queue.length ? queue[queueIdx] : null;
@@ -633,6 +649,7 @@ export const App: React.FC = () => {
               <LatentControls
                 activeVec={activeVec}
                 homeVec={homeVec}
+                tasteFacets={space.tasteFacets ?? []}
                 pcaAxes={space.pcaAxes}
                 conceptAxes={space.conceptAxes}
                 clusters={space.clusters}
@@ -654,6 +671,15 @@ export const App: React.FC = () => {
                 onSteerAxis={(axisVec, delta, label) =>
                   moveVector(steerAlongAxis(activeVec, axisVec, delta), label)
                 }
+                onSteerConcept={(ax, dir, step) => {
+                  if (dir === 1 && ax.centroid) {
+                    moveVector(slerp(activeVec, ax.centroid, step), `+ ${ax.name}`);
+                  } else if (dir === -1 && ax.centroid) {
+                    moveVector(repel(activeVec, ax.centroid, step * 0.85), `− ${ax.name}`);
+                  } else {
+                    moveVector(steerAlongAxis(activeVec, ax.vector, dir * step), `${dir > 0 ? '+' : '−'} ${ax.name}`);
+                  }
+                }}
                 onResetHome={() => moveVector(homeVec, 'Home Vector (Your YouTube Music Taste)')}
                 onUndo={() => {
                   if (trail.length <= 1) return;
@@ -662,12 +688,12 @@ export const App: React.FC = () => {
                   setTrail(nextTrail);
                   setActiveVec(prevPt.vector);
                   setStatusLabel(prevPt.label);
-                  scheduleCursorSync(prevPt.vector, liveGravity, discoverOnly);
+                  scheduleCursorSync(prevPt.vector, liveGravity, discoverMode !== 'all');
                 }}
                 onToggleLiveGravity={() => {
                   const next = !liveGravity;
                   setLiveGravity(next);
-                  scheduleCursorSync(activeVec, next, discoverOnly);
+                  scheduleCursorSync(activeVec, next, discoverMode !== 'all');
                 }}
                 onTeleportAntipode={() => moveVector(antipode(homeVec), 'Antipode (−u_home)')}
                 onTeleportRandom={() => moveVector(randomUnitVector(dim), 'Random Hypersphere Coordinate')}
@@ -707,15 +733,24 @@ export const App: React.FC = () => {
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <button
-                      className={`toggle-pill ${discoverOnly ? 'on' : ''}`}
+                      className={`toggle-pill ${discoverMode !== 'all' ? 'on' : ''}`}
                       onClick={() => {
-                        const next = !discoverOnly;
-                        setDiscoverOnly(next);
-                        scheduleCursorSync(activeVec, liveGravity, next);
+                        const next =
+                          discoverMode === 'new_artists'
+                            ? 'new_songs'
+                            : discoverMode === 'new_songs'
+                              ? 'all'
+                              : 'new_artists';
+                        setDiscoverMode(next);
+                        scheduleCursorSync(activeVec, liveGravity, next !== 'all');
                       }}
-                      title="Hide songs already in your YouTube Music library"
+                      title="Cycle discovery filter: New Artists → New Songs → All Songs"
                     >
-                      {discoverOnly ? 'Discover New' : 'All Songs'}
+                      {discoverMode === 'new_artists'
+                        ? 'New Artists'
+                        : discoverMode === 'new_songs'
+                          ? 'New Songs'
+                          : 'All Songs'}
                     </button>
                     <button
                       className="btn sm primary"
@@ -965,13 +1000,46 @@ export const App: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-              <span className="pill">Songs <strong>{space.metrics.dataset.numSongs?.toLocaleString()}</strong></span>
+              <span className="pill">Songs <strong>{(space.metrics.dataset.exportedCatalogSongs ?? space.metrics.dataset.numSongs)?.toLocaleString()}</strong></span>
               <span className="pill">Training Users <strong>{space.metrics.dataset.numTrainingUsers?.toLocaleString()}</strong></span>
+              {space.metrics.dataset.directAudioSongs !== undefined && (
+                <span className="pill">CLAP Audio <strong>{space.metrics.dataset.directAudioSongs.toLocaleString()}</strong></span>
+              )}
               <span className="pill">Effective Rank <strong>{space.metrics.geometry.effectiveRank}</strong></span>
               <span className="pill">Int8 Cos Err <strong>{space.metrics.geometry.int8QuantCosineError}</strong></span>
             </div>
 
-            <h4 style={{ margin: '16px 0 6px', fontSize: 13 }}>Held-Out 20% Evaluation (Your Library)</h4>
+            {space.metrics.evalNickUnseenArtist && (
+              <>
+                <h4 style={{ margin: '16px 0 6px', fontSize: 13 }}>
+                  Strict Unseen-Artist Holdout (25% Entire Artists Held Out)
+                </h4>
+                <table className="metrics-table">
+                  <thead>
+                    <tr>
+                      <th>Model</th>
+                      <th>Recall@20</th>
+                      <th>Recall@50</th>
+                      <th>NDCG@20</th>
+                      <th>MRR</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(space.metrics.evalNickUnseenArtist).map(([name, m]) => (
+                      <tr key={name}>
+                        <td style={{ fontFamily: 'var(--sans)', fontWeight: name.includes('256d') ? 700 : 400 }}>{name}</td>
+                        <td>{(m.recall20 * 100).toFixed(1)}%</td>
+                        <td>{(m.recall50 * 100).toFixed(1)}%</td>
+                        <td>{m.ndcg20.toFixed(3)}</td>
+                        <td>{m.mrr.toFixed(3)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+
+            <h4 style={{ margin: '16px 0 6px', fontSize: 13 }}>Held-Out Track Evaluation (Your Library)</h4>
             <table className="metrics-table">
               <thead>
                 <tr>
@@ -985,7 +1053,7 @@ export const App: React.FC = () => {
               <tbody>
                 {Object.entries(space.metrics.evalNickHeldOut).map(([name, m]) => (
                   <tr key={name}>
-                    <td style={{ fontFamily: 'var(--sans)', fontWeight: name === 'twoTower256d' ? 700 : 400 }}>{name}</td>
+                    <td style={{ fontFamily: 'var(--sans)', fontWeight: name.includes('256d') ? 700 : 400 }}>{name}</td>
                     <td>{(m.recall20 * 100).toFixed(1)}%</td>
                     <td>{(m.recall50 * 100).toFixed(1)}%</td>
                     <td>{m.ndcg20.toFixed(3)}</td>
@@ -1009,7 +1077,7 @@ export const App: React.FC = () => {
               <tbody>
                 {Object.entries(space.metrics.evalMultiUserCohort).map(([name, m]) => (
                   <tr key={name}>
-                    <td style={{ fontFamily: 'var(--sans)', fontWeight: name === 'twoTower256d' ? 700 : 400 }}>{name}</td>
+                    <td style={{ fontFamily: 'var(--sans)', fontWeight: name.includes('256d') ? 700 : 400 }}>{name}</td>
                     <td>{(m.recall20 * 100).toFixed(1)}%</td>
                     <td>{(m.recall50 * 100).toFixed(1)}%</td>
                     <td>{m.ndcg20.toFixed(3)}</td>
@@ -1018,6 +1086,30 @@ export const App: React.FC = () => {
                 ))}
               </tbody>
             </table>
+
+            {space.metrics.evalSteeringCalibration && (
+              <>
+                <h4 style={{ margin: '16px 0 6px', fontSize: 13 }}>Steering Calibration (Target Concept Purity@10 from Home)</h4>
+                <table className="metrics-table">
+                  <thead>
+                    <tr>
+                      <th>Concept</th>
+                      <th>At 45% Geodesic</th>
+                      <th>At 70% Geodesic</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(space.metrics.evalSteeringCalibration).map(([k, v]) => (
+                      <tr key={k}>
+                        <td style={{ fontFamily: 'var(--sans)' }}>{k}</td>
+                        <td>{Math.round(v.purity10_at_45pct * 100)}%</td>
+                        <td>{Math.round(v.purity10_at_70pct * 100)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
           </div>
         </div>
       )}

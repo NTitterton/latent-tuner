@@ -251,6 +251,8 @@ export function getSongVector(
 export interface RankOptions {
   topK?: number;
   discoverOnly?: boolean;
+  newArtistsOnly?: boolean;
+  knownArtists?: Set<string>;
   likedVideoIds?: Set<string>;
   dislikedVideoIds?: Set<string>;
   maxPerArtist?: number;
@@ -267,6 +269,8 @@ export function rankCatalog(
 ): RankedSong[] {
   const topK = options.topK ?? 60;
   const discoverOnly = options.discoverOnly ?? false;
+  const newArtistsOnly = options.newArtistsOnly ?? false;
+  const knownArtists = options.knownArtists;
   const liked = options.likedVideoIds;
   const disliked = options.dislikedVideoIds;
   const maxPerArtist = options.maxPerArtist ?? 3;
@@ -277,7 +281,13 @@ export function rankCatalog(
   for (let i = 0; i < n; i++) {
     const s = songs[i];
     if (disliked?.has(s.videoId)) continue;
-    if (discoverOnly && (s.inLibrary || s.isLiked || liked?.has(s.videoId))) continue;
+    if ((discoverOnly || newArtistsOnly) && (s.inLibrary || s.isLiked || liked?.has(s.videoId))) {
+      continue;
+    }
+    if (newArtistsOnly && knownArtists) {
+      const parts = s.artist.split(',').map((a) => a.trim().toLowerCase());
+      if (parts.some((p) => knownArtists.has(p))) continue;
+    }
 
     const base = i * dim;
     let dotProd = 0;
