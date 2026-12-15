@@ -46,3 +46,57 @@ def test_int8_quantization_round_trip_high_fidelity() -> None:
     cos_sims = np.sum(vecs * reconstructed, axis=1)
     assert float(np.mean(cos_sims)) > 0.999
     assert float(np.min(cos_sims)) > 0.998
+
+
+def test_v3_song_graph_and_hard_neg_infonce() -> None:
+    import torch
+
+    from latent_tuner.train_v3 import _hard_neg_infonce, build_normalized_song_graph
+
+    adj = build_normalized_song_graph(
+        num_songs=6,
+        co_pairs=[(0, 1), (1, 2), (2, 0), (3, 4)],
+        users_train=[{"id": "u1", "source": "listenbrainz", "items": [(0, 2.0), (1, 1.5), (3, 1.0)]}],
+    )
+    assert adj.shape == (6, 6)
+    x = torch.randn(6, 16)
+    out = torch.sparse.mm(adj, x)
+    assert out.shape == (6, 16)
+    assert torch.isfinite(out).all()
+
+    u = torch.nn.functional.normalize(torch.randn(8, 16), p=2, dim=-1)
+    p = torch.nn.functional.normalize(torch.randn(8, 16), p=2, dim=-1)
+    negs = torch.nn.functional.normalize(torch.randn(32, 16), p=2, dim=-1)
+    loss = _hard_neg_infonce(u, p, negs, torch.tensor(12.0), hard_beta=0.3)
+    assert torch.isfinite(loss) and float(loss) > 0.0
+
+
+def test_ast_sonic_scores_scale_invariant_and_distinct():
+    from latent_tuner.ast_sonic_axes import AST_SONIC_AXES, compute_ast_sonic_scores
+
+    rng = np.random.default_rng(7)
+    n, d = 40, 16
+    raw = rng.standard_normal((n, d)).astype(np.float32)
+    unit = raw / (np.linalg.norm(raw, axis=1, keepdims=True) + 1e-8)
+    mask = np.ones(n, dtype=bool)
+    mask[:5] = False
+
+    labels = sorted({lbl for _, _, terms in AST_SONIC_AXES for lbl, _ in terms})
+    id2label = {i: lbl for i, lbl in enumerate(labels)}
+    head = {
+        "ln_w": np.ones(d, dtype=np.float32),
+        "ln_b": np.zeros(d, dtype=np.float32),
+        "dense_w": rng.standard_normal((len(labels), d)).astype(np.float32) * 0.25,
+        "dense_b": np.zeros(len(labels), dtype=np.float32),
+    }
+
+    s_raw = compute_ast_sonic_scores(raw, mask, id2label, head)
+    s_unit = compute_ast_sonic_scores(unit, mask, id2label, head)
+    assert s_raw.shape == (n, len(AST_SONIC_AXES))
+    assert np.allclose(s_raw[~mask], 0.0)
+    # LayerNorm(x / ||x||) == LayerNorm(x)
+    assert np.allclose(s_raw, s_unit, atol=1e-4)
+    # Axes should not collapse to identical columns
+    corr = np.corrcoef(s_unit[mask].T)
+    off_diag = corr[~np.eye(len(AST_SONIC_AXES), dtype=bool)]
+    assert float(np.max(np.abs(off_diag))) < 0.99

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Ephemeral GPU runner stack (g5.2xlarge A10G in us-west-2) for Latent Tuner CLAP audio & v2 multimodal training
+Description: Ephemeral GPU runner stack (g5.4xlarge A10G in us-west-2) for Latent Tuner v3 Dual-Audio + 7d ListenBrainz + LightGCN
 
 Parameters:
   DataBucketName:
@@ -14,8 +14,8 @@ Parameters:
     Description: Deep Learning OSS Nvidia Driver AMI GPU PyTorch 2.7 (Ubuntu 22.04) in us-west-2.
   InstanceType:
     Type: String
-    Default: g5.2xlarge
-    Description: GPU instance type (A10G 24GB VRAM, 8 vCPUs, 32GB RAM).
+    Default: g5.4xlarge
+    Description: GPU instance type (A10G 24GB VRAM, 16 vCPUs, 64GB RAM).
   VpcId:
     Type: String
     Default: vpc-21106f47
@@ -75,7 +75,7 @@ Resources:
       BlockDeviceMappings:
         - DeviceName: /dev/sda1
           Ebs:
-            VolumeSize: 90
+            VolumeSize: 150
             VolumeType: gp3
             DeleteOnTermination: true
       Tags:
@@ -97,9 +97,6 @@ Resources:
             local st="failed"
             if [ "${!rc}" -eq 0 ]; then st="done"; fi
             echo "{\"status\": \"${!st}\", \"exitCode\": ${!rc}, \"finishedAt\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > /tmp/status.json
-            if [ -f /opt/latent-tuner/artifacts/audio/preview_urls.json ]; then
-              aws s3 cp /opt/latent-tuner/artifacts/audio/preview_urls.json "s3://${!BUCKET}/snapshots/v2/audio/preview_urls.json" --region us-east-1 || true
-            fi
             aws s3 cp /var/log/latent-train.log "${!S3_RUN}/train.log" --region us-east-1 || true
             aws s3 cp /tmp/status.json "${!S3_RUN}/status.json" --region us-east-1 || true
             shutdown -h now
@@ -114,21 +111,22 @@ Resources:
 
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
-          apt-get install -y -qq ffmpeg
+          apt-get install -y -qq ffmpeg zstd
 
           mkdir -p /opt/latent-tuner/data/raw /opt/latent-tuner/data/public /opt/latent-tuner/artifacts
           cd /opt/latent-tuner
 
-          echo "=== Downloading code & v2 datasets from S3 ==="
+          echo "=== Downloading code & base datasets from S3 ==="
           aws s3 cp "${!S3_RUN}/code.tar.gz" code.tar.gz --region us-east-1
           tar -xzf code.tar.gz
           aws s3 cp "s3://${!BUCKET}/snapshots/v2/public/lastfm_2k.json" data/public/lastfm_2k.json --region us-east-1
-          aws s3 cp "s3://${!BUCKET}/snapshots/v2/public/listenbrainz_2026.json" data/public/listenbrainz_2026.json --region us-east-1
           aws s3 cp "s3://${!BUCKET}/snapshots/v2/ytm/ytm_catalog.json" data/raw/ytm_catalog.json --region us-east-1
           aws s3 cp "${!S3_RUN}/user_library.json" data/raw/user_library.json --region us-east-1
 
-          # Download any cached audio embeddings if present
-          aws s3 sync "s3://${!BUCKET}/snapshots/v2/audio/" artifacts/audio/ --region us-east-1 || true
+          # Reuse cached BGE text embeddings & v3 data/audio if already in S3
+          aws s3 cp "s3://${!BUCKET}/snapshots/v2/artifacts/text_bge_embeddings.npy" artifacts/text_bge_embeddings.npy --region us-east-1 || true
+          aws s3 cp "s3://${!BUCKET}/snapshots/v3/public/listenbrainz_2026_7d.json" data/public/listenbrainz_2026_7d.json --region us-east-1 || true
+          aws s3 sync "s3://${!BUCKET}/snapshots/v3/audio/" artifacts/audio_v3/ --region us-east-1 || true
 
           # Use DLAMI PyTorch venv
           PY="$(command -v python3)"
@@ -143,21 +141,30 @@ Resources:
           ${!PY} -m pip install -q httpx tqdm scikit-learn scipy pydantic transformers sentence-transformers ytmusicapi
           ${!PY} -m pip install -q --no-deps -e .
 
-          echo "=== STEP 2: LAION-CLAP Audio Embedding Extraction ==="
-          if [ ! -f artifacts/audio/clap_embeddings.npy ]; then
-            ${!PY} -m latent_tuner.cli embed-audio --max-lookup-minutes 12 --max-artist-queries 5000
-            aws s3 sync artifacts/audio/ "s3://${!BUCKET}/snapshots/v2/audio/" --region us-east-1
+          echo "=== STEP 1: 7-Day 2026 ListenBrainz Multi-User Ingestion (~75M listens) ==="
+          if [ ! -f data/public/listenbrainz_2026_7d.json ]; then
+            ${!PY} -m latent_tuner.cli ingest-listenbrainz --days 7 --max-users 45000 --out-name listenbrainz_2026_7d.json
+            aws s3 cp data/public/listenbrainz_2026_7d.json "s3://${!BUCKET}/snapshots/v3/public/listenbrainz_2026_7d.json" --region us-east-1
+            rm -rf data/public/listenbrainz
           else
-            echo "Reusing cached CLAP embeddings from S3."
+            echo "Reusing cached 7-day ListenBrainz dataset from S3."
           fi
 
-          echo "=== STEP 3: Full-Scale Multimodal 256-D Training & Evaluation ==="
-          ${!PY} -m latent_tuner.cli train-v2 --epochs 65 --batch-size 512
+          echo "=== STEP 2: Streaming Zero-Expiry Dual Audio Extraction (CLAP + AST) ==="
+          if [ ! -f artifacts/audio_v3/audio_meta_v3.json ]; then
+            ${!PY} -m latent_tuner.cli embed-audio-v3 --max-artist-queries 8500 --max-minutes 24
+            aws s3 sync artifacts/audio_v3/ "s3://${!BUCKET}/snapshots/v3/audio/" --region us-east-1
+          else
+            echo "Reusing cached v3 dual-audio embeddings from S3."
+          fi
 
-          echo "=== Uploading trained artifacts to S3 ==="
-          aws s3 sync artifacts/ "${!S3_RUN}/artifacts/" --exclude "audio/*" --region us-east-1
-          aws s3 sync artifacts/ "s3://${!BUCKET}/snapshots/v2/artifacts/" --exclude "audio/*" --region us-east-1
-          echo "=== GPU PIPELINE COMPLETE ==="
+          echo "=== STEP 3: v3 LightGCN + 4096 Hard-Neg + Dual-Audio Training & 4-Way Ablations ==="
+          ${!PY} -m latent_tuner.cli train-v3 --ablation-epochs 28 --final-epochs 75 --batch-size 512
+
+          echo "=== Uploading v3 trained artifacts to S3 ==="
+          aws s3 sync artifacts/ "${!S3_RUN}/artifacts/" --exclude "audio/*" --exclude "audio_v3/*" --region us-east-1
+          aws s3 sync artifacts/ "s3://${!BUCKET}/snapshots/v3/artifacts/" --exclude "audio/*" --exclude "audio_v3/*" --region us-east-1
+          echo "=== V3 GPU PIPELINE COMPLETE ==="
 
 Outputs:
   InstanceId:

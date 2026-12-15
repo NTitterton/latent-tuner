@@ -1131,14 +1131,16 @@ export const App: React.FC = () => {
               <button className="icon-btn" onClick={() => setShowMetrics(false)}><X size={16} /></button>
             </div>
             <div style={{ fontSize: 12.5, color: '#8b9bb8', lineHeight: 1.5 }}>
-              Multimodal 256-D two-tower embedder trained on your YouTube Music library, 606 YT Music community playlists, 22,385 real 2026 ListenBrainz users, Last.fm 2K tags, BGE semantic text, and LAION-CLAP audio on <strong>S²⁵⁵</strong>.
+              Multimodal 256-D graph two-tower embedder ({space.metrics.version ?? 'v3'}) trained on your YouTube Music library,{' '}
+              {(space.metrics.dataset.numCommunityCurators ?? 606).toLocaleString()} YT Music community playlists,{' '}
+              {(space.metrics.dataset.numListenBrainzUsers ?? 22385).toLocaleString()} real 2026 ListenBrainz users, Last.fm 2K tags, BGE semantic text, and dual LAION-CLAP + MIT-AST audio on <strong>S²⁵⁵</strong>.
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
               <span className="pill">Songs <strong>{(space.metrics.dataset.exportedCatalogSongs ?? space.metrics.dataset.numSongs)?.toLocaleString()}</strong></span>
               <span className="pill">Training Users <strong>{space.metrics.dataset.numTrainingUsers?.toLocaleString()}</strong></span>
               {space.metrics.dataset.directAudioSongs !== undefined && (
-                <span className="pill">CLAP Audio <strong>{space.metrics.dataset.directAudioSongs.toLocaleString()}</strong></span>
+                <span className="pill">Direct Audio <strong>{space.metrics.dataset.directAudioSongs.toLocaleString()}</strong></span>
               )}
               <span className="pill">Effective Rank <strong>{space.metrics.geometry.effectiveRank}</strong></span>
               <span className="pill">Int8 Cos Err <strong>{space.metrics.geometry.int8QuantCosineError}</strong></span>
@@ -1160,15 +1162,20 @@ export const App: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.entries(space.metrics.evalNickUnseenArtist).map(([name, m]) => (
-                      <tr key={name}>
-                        <td style={{ fontFamily: 'var(--sans)', fontWeight: name.includes('256d') ? 700 : 400 }}>{name}</td>
-                        <td>{(m.recall20 * 100).toFixed(1)}%</td>
-                        <td>{(m.recall50 * 100).toFixed(1)}%</td>
-                        <td>{m.ndcg20.toFixed(3)}</td>
-                        <td>{m.mrr.toFixed(3)}</td>
-                      </tr>
-                    ))}
+                    {Object.entries(space.metrics.evalNickUnseenArtist).map(([name, m]) => {
+                      const isWinner = name === space.metrics.winner || name.includes('256d');
+                      return (
+                        <tr key={name}>
+                          <td style={{ fontFamily: 'var(--sans)', fontWeight: isWinner ? 700 : 400 }}>
+                            {name}
+                          </td>
+                          <td>{(m.recall20 * 100).toFixed(1)}%</td>
+                          <td>{(m.recall50 * 100).toFixed(1)}%</td>
+                          <td>{m.ndcg20.toFixed(3)}</td>
+                          <td>{m.mrr.toFixed(3)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </>
@@ -1186,15 +1193,20 @@ export const App: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(space.metrics.evalNickHeldOut).map(([name, m]) => (
-                  <tr key={name}>
-                    <td style={{ fontFamily: 'var(--sans)', fontWeight: name.includes('256d') ? 700 : 400 }}>{name}</td>
-                    <td>{(m.recall20 * 100).toFixed(1)}%</td>
-                    <td>{(m.recall50 * 100).toFixed(1)}%</td>
-                    <td>{m.ndcg20.toFixed(3)}</td>
-                    <td>{m.mrr.toFixed(3)}</td>
-                  </tr>
-                ))}
+                {Object.entries(space.metrics.evalNickHeldOut).map(([name, m]) => {
+                  const isWinner = name === space.metrics.winner || name.includes('256d');
+                  return (
+                    <tr key={name}>
+                      <td style={{ fontFamily: 'var(--sans)', fontWeight: isWinner ? 700 : 400 }}>
+                        {name}
+                      </td>
+                      <td>{(m.recall20 * 100).toFixed(1)}%</td>
+                      <td>{(m.recall50 * 100).toFixed(1)}%</td>
+                      <td>{m.ndcg20.toFixed(3)}</td>
+                      <td>{m.mrr.toFixed(3)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
 
@@ -1210,15 +1222,20 @@ export const App: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(space.metrics.evalMultiUserCohort).map(([name, m]) => (
-                  <tr key={name}>
-                    <td style={{ fontFamily: 'var(--sans)', fontWeight: name.includes('256d') ? 700 : 400 }}>{name}</td>
-                    <td>{(m.recall20 * 100).toFixed(1)}%</td>
-                    <td>{(m.recall50 * 100).toFixed(1)}%</td>
-                    <td>{m.ndcg20.toFixed(3)}</td>
-                    <td>{m.mrr.toFixed(3)}</td>
-                  </tr>
-                ))}
+                {Object.entries(space.metrics.evalMultiUserCohort).map(([name, m]) => {
+                  const isWinner = name === space.metrics.winner || name.includes('256d');
+                  return (
+                    <tr key={name}>
+                      <td style={{ fontFamily: 'var(--sans)', fontWeight: isWinner ? 700 : 400 }}>
+                        {name}
+                      </td>
+                      <td>{(m.recall20 * 100).toFixed(1)}%</td>
+                      <td>{(m.recall50 * 100).toFixed(1)}%</td>
+                      <td>{m.ndcg20.toFixed(3)}</td>
+                      <td>{m.mrr.toFixed(3)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
 
@@ -1245,6 +1262,37 @@ export const App: React.FC = () => {
                 </table>
               </>
             )}
+
+            {space.metrics.evalAudioSteeringCalibration &&
+              Object.keys(space.metrics.evalAudioSteeringCalibration).length > 0 && (
+                <>
+                  <h4 style={{ margin: '16px 0 6px', fontSize: 13 }}>
+                    Audio Sonic Steering Calibration (AudioSet AST Z-Score Shift at 55% Geodesic)
+                  </h4>
+                  <table className="metrics-table">
+                    <thead>
+                      <tr>
+                        <th>Sonic Axis</th>
+                        <th>Home Z</th>
+                        <th>Steered 55% Z</th>
+                        <th>Probe AUC</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(space.metrics.evalAudioSteeringCalibration).map(([k, v]) => (
+                        <tr key={k}>
+                          <td style={{ fontFamily: 'var(--sans)' }}>{k.replace(/^sonic_/, '')}</td>
+                          <td>{v.homeMeanZ >= 0 ? `+${v.homeMeanZ.toFixed(2)}` : v.homeMeanZ.toFixed(2)}</td>
+                          <td>
+                            {v.steered55MeanZ >= 0 ? `+${v.steered55MeanZ.toFixed(2)}` : v.steered55MeanZ.toFixed(2)}
+                          </td>
+                          <td>{v.auc.toFixed(3)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
           </div>
         </div>
       )}

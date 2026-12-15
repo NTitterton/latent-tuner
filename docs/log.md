@@ -85,3 +85,25 @@ Diagnostics on v1 revealed that 2011 Last.fm 2K barely overlapped modern/niche p
   4. Capped consecutive YouTube `onError` auto-skips at 3 to prevent infinite skip loops when offline/blocked.
   5. Added `isBase64Encoded` body decoding & finite float validation on Lambda bookmark endpoints (`backend/handler.py`).
   6. Removed involuntary mobile keyboard popup (`autoFocus` on Search), added `Enter` submit on playlist creation, switched mobile Explorer to Map on song/playlist teleport, and updated v2 Model Metrics description.
+
+## 2026-12-15 — v3 Cloud GPU Upgrade (7-Day ListenBrainz + Streaming Dual Audio + 2-Layer LightGCN + 4,096 Hard-Negatives + Controlled 4-Way Ablations)
+- **Data Scaling (AWS `g5.4xlarge` in `us-west-2`, S3-cached snapshots in `us-east-1`)**:
+  - **7-Day ListenBrainz 2026**: Stream-parsed 7 consecutive daily incremental `.tar.zst` dumps (**88,539,646 listens**, **49,497 raw users**), matching **37,455** real 2026 listeners (**212,487** exact track hits) for **39,906** total training users (up from 24,836 in v2).
+  - **Zero-Expiry Streaming Dual Audio (`src/latent_tuner/audio_embed_v3.py`)**: Replaced v2's two-phase lookup-then-download (where Deezer signed preview URLs expired after ~10 min, causing ~38% success) with a producer-consumer queue that immediately downloads, decodes via `ffmpeg`, and extracts dual **LAION-CLAP (512-D)** + **MIT/AST (768-D)** embeddings. Achieved **98.98%** download success rate and **14,793** direct audio tracks (**2.6×** v2's 5,669; **1,337 / 1,400 = 95.5%** of Nick's personal library; **56.9%** of the 26,000 exported catalog).
+- **Controlled 4-Way Ablation Suite (`src/latent_tuner/train_v3.py`, identical frozen zero-leakage splits)**:
+  - **Multi-User 2026 Cohort (550 artist-grouped users)**:
+    - `textBgeOnly`: Recall@20 `6.16%`, Recall@50 `7.82%`, NDCG@20 `0.0606`, MRR `0.0809`
+    - `dualAudioOnly`: Recall@20 `1.27%`, Recall@50 `2.06%`, NDCG@20 `0.0156`, MRR `0.0271`
+    - `A_v2_baseline` (28 ep): Recall@20 `14.64%`, Recall@50 `22.17%`, NDCG@20 `0.1367`, MRR `0.1725`
+    - `B_dual_audio_AST` (28 ep, +AST): Recall@20 `15.28%`, Recall@50 `22.00%`, NDCG@20 `0.1423`, MRR `0.1801`
+    - `C_hard_neg_4096` (28 ep, +4,096 hard neg): Recall@20 `26.15%`, Recall@50 `37.96%`, NDCG@20 `0.2474`, MRR `0.3569`
+    - **`D_full_v3_LightGCN` (75 ep, +2-layer LightGCN, Winner)**: Recall@20 **`27.76%`** (+66.4% vs v2's `16.68%`), Recall@50 **`37.30%`** (+61.5% vs v2's `23.10%`), NDCG@20 **`0.2704`** (+67.9% vs v2's `0.161`), MRR **`0.3804`** (+90.2% vs v2's `0.200`), **4.5×** better than `textBgeOnly`.
+  - **Nick Strict Unseen-Artist Holdout (142 unseen artists, 414 tracks)**: Progressed monotonically across ablations from `A` (`NDCG@20 = 0.145, MRR = 0.091`) → `B` (`0.175 / 1.000`) → `C` (`0.432 / 1.000`) → **`D_full_v3_LightGCN` (`0.527 / 1.000`)**.
+  - **Geometry**: Effective rank improved `66.72` → **`74.61`**; Int8 quantization fidelity `0.999976` (cosine error `0.000024`); learned LightGCN layer weights `[self=0.265, 1-hop=0.620, 2-hop=0.114]`.
+- **Critical Diagnostic Catches Before Deploy**:
+  1. `bfloat16` autocast bugs: Fixed `c_vecs @ prompt_vecs.T` numpy conversion inside `autocast` in `audio_embed_v3.py`, wrapped `torch.sparse.mm` in `autocast(enabled=False)` in `train_v3.py`, and disabled `autocast` around CLAP HTSAT for future runs.
+  2. `aws s3 sync` silent staleness bug: `song_embeddings.npy` and `coords_2d.npy` had identical byte sizes to v2, causing `aws s3 sync` to leave v2 `.npy` files locally alongside v3 `space.json`. Caught immediately via local retrieval sanity check; downloaded true v3 `.npy` files and switched `scripts/run_gpu_pipeline.py` to unconditional `aws s3 cp --recursive`.
+  3. Audio Sonic Axis calibration (`src/latent_tuner/ast_sonic_axes.py`): Raw CLAP text-prompt scores collapsed under `bfloat16` (`corr = 0.999`), whereas the 14,793 saved 768-D **MIT/AST** embeddings were pristine (nearest neighbors: Gojira → Gojira, Debussy → Joe Hisaishi, TOKYOPILL → Golemm/Rory in early 20s). Exploited LayerNorm scale-invariance (`LayerNorm(x/||x||) == LayerNorm(x)`) to run the exact pretrained 527-class AudioSet classifier head on the saved AST embeddings (1.6 MB HTTP Range fetch, 2s CPU), rebuilding all 8 Audio Sonic Steering Axes with held-out probe AUCs of `0.971–0.998` and `+0.74σ` to `+3.36σ` acoustic shifts at 55% geodesic slerp.
+- **Frontend & Live Deployment**:
+  - Updated `web/src/types.ts` and `web/src/App.tsx` Model Metrics modal to render the v3 winner dynamically plus the AudioSet AST Sonic Steering calibration table.
+  - Exported v3 `web/public/catalog/` (`embeddings.i8` 6.76 MB, `songs.json` 10.69 MB, `space.json` 253 KB), built & deployed to S3 + CloudFront (`latent-tuner.nicktitterton.com`), and verified 0 running EC2 GPU instances (`$0` ongoing GPU cost).

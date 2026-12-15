@@ -54,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     lb_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     lb_p.add_argument("--days", type=int, default=3)
     lb_p.add_argument("--max-users", type=int, default=25000)
+    lb_p.add_argument("--out-name", type=str, default="listenbrainz_2026.json")
 
     exp_ytm_p = sub.add_parser(
         "expand-ytm",
@@ -85,6 +86,22 @@ def build_parser() -> argparse.ArgumentParser:
     t2_p.add_argument("--batch-size", type=int, default=512)
     t2_p.add_argument("--dim", type=int, default=256)
     t2_p.add_argument("--seed", type=int, default=42)
+
+    aud3_p = sub.add_parser("embed-audio-v3", help="Streaming zero-expiry dual audio extractor (CLAP + AST)")
+    aud3_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    aud3_p.add_argument("--public-dir", type=Path, default=Path("data/public"))
+    aud3_p.add_argument("--out-dir", type=Path, default=Path("artifacts/audio_v3"))
+    aud3_p.add_argument("--max-artist-queries", type=int, default=8500)
+    aud3_p.add_argument("--max-minutes", type=float, default=25.0)
+
+    t3_p = sub.add_parser("train-v3", help="Train v3 LightGCN + 4096 Hard-Neg + Dual-Audio + 4-way ablations")
+    t3_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    t3_p.add_argument("--public-dir", type=Path, default=Path("data/public"))
+    t3_p.add_argument("--artifacts-dir", type=Path, default=Path("artifacts"))
+    t3_p.add_argument("--ablation-epochs", type=int, default=28)
+    t3_p.add_argument("--final-epochs", type=int, default=75)
+    t3_p.add_argument("--batch-size", type=int, default=512)
+    t3_p.add_argument("--seed", type=int, default=42)
 
     train_p = sub.add_parser("train", help="Train 256-D joint user-song two-tower neural embedder")
     train_p.add_argument("--raw-dir", type=Path, default=RAW_DIR)
@@ -143,6 +160,7 @@ def main(argv: list[str] | None = None) -> None:
             raw_dir=args.raw_dir,
             num_days=args.days,
             max_users=args.max_users,
+            out_filename=args.out_name,
         )
         print(json.dumps(stats, indent=2))
         return
@@ -199,6 +217,38 @@ def main(argv: list[str] | None = None) -> None:
                 epochs=args.epochs,
                 batch_size=args.batch_size,
                 dim=args.dim,
+                seed=args.seed,
+            )
+        )
+        print(json.dumps(report, indent=2))
+        return
+
+    if args.command == "embed-audio-v3":
+        from latent_tuner.audio_embed_v3 import AudioV3Config, extract_dual_audio_streaming
+
+        meta = extract_dual_audio_streaming(
+            AudioV3Config(
+                raw_dir=args.raw_dir,
+                public_dir=args.public_dir,
+                out_dir=args.out_dir,
+                max_artist_queries=args.max_artist_queries,
+                max_minutes=args.max_minutes,
+            )
+        )
+        print(json.dumps(meta, indent=2))
+        return
+
+    if args.command == "train-v3":
+        from latent_tuner.train_v3 import TrainV3Config, train_v3_and_ablations
+
+        report = train_v3_and_ablations(
+            TrainV3Config(
+                raw_dir=args.raw_dir,
+                public_dir=args.public_dir,
+                artifacts_dir=args.artifacts_dir,
+                ablation_epochs=args.ablation_epochs,
+                final_epochs=args.final_epochs,
+                batch_size=args.batch_size,
                 seed=args.seed,
             )
         )

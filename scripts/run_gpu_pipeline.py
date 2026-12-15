@@ -52,7 +52,7 @@ def build_code_tarball(repo_root: Path, out_tar: Path) -> None:
 def launch_and_wait(instance_type: str, wait: bool) -> None:
     repo_root = Path(__file__).resolve().parent.parent
     bucket = get_data_bucket()
-    run_id = datetime.now(UTC).strftime("v2-%Y%m%d-%H%M%S")
+    run_id = datetime.now(UTC).strftime("v3-%Y%m%d-%H%M%S")
     s3_run = f"s3://{bucket}/runs/{run_id}"
 
     tar_path = repo_root / ".local" / "code.tar.gz"
@@ -146,20 +146,24 @@ def launch_and_wait(instance_type: str, wait: bool) -> None:
                 break
 
         if job_ok:
-            print("==> Downloading trained artifacts from S3...", flush=True)
-            run_cmd([
-                "aws", "s3", "sync",
-                f"{s3_run}/artifacts/",
-                str(repo_root / "artifacts"),
-                "--region", S3_REGION,
-            ])
-            (repo_root / "artifacts/audio").mkdir(parents=True, exist_ok=True)
+            print("==> Downloading trained v3 artifacts from S3...", flush=True)
             run_cmd([
                 "aws", "s3", "cp",
-                f"s3://{bucket}/snapshots/v2/audio/audio_meta.json",
-                str(repo_root / "artifacts/audio/audio_meta.json"),
+                f"{s3_run}/artifacts/",
+                str(repo_root / "artifacts"),
+                "--recursive",
                 "--region", S3_REGION,
             ])
+            (repo_root / "artifacts/audio_v3").mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [
+                    "aws", "s3", "cp",
+                    f"s3://{bucket}/snapshots/v3/audio/audio_meta_v3.json",
+                    str(repo_root / "artifacts/audio_v3/audio_meta_v3.json"),
+                    "--region", S3_REGION,
+                ],
+                check=False,
+            )
     finally:
         print(f"==> Cleaning up ephemeral CloudFormation stack {GPU_STACK}...", flush=True)
         subprocess.run(
@@ -178,7 +182,7 @@ def launch_and_wait(instance_type: str, wait: bool) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--instance-type", default="g5.2xlarge")
+    p.add_argument("--instance-type", default="g5.4xlarge")
     p.add_argument("--no-wait", action="store_true")
     args = p.parse_args()
     launch_and_wait(instance_type=args.instance_type, wait=not args.no_wait)

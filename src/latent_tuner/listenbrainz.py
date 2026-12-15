@@ -302,6 +302,7 @@ def ingest_listenbrainz(
     raw_dir: Path = Path("data/raw"),
     num_days: int = 3,
     max_users: int = 25_000,
+    out_filename: str = "listenbrainz_2026.json",
 ) -> dict[str, Any]:
     """Download and parse recent 2026 ListenBrainz dumps + compute personal bridge artists."""
     lb_dir = out_dir / "listenbrainz"
@@ -348,7 +349,7 @@ def ingest_listenbrainz(
     )
     parsed["personalBridgeArtists"] = bridges
 
-    out_path = out_dir / "listenbrainz_2026.json"
+    out_path = out_dir / out_filename
     out_path.write_text(json.dumps(parsed), encoding="utf-8")
 
     stats = dict(parsed["stats"])

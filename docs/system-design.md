@@ -60,46 +60,42 @@ $$\mathrm{score}(u, s) = u^\top v_s \in [-1, 1]$$
 
 Geodesic distance on the hypersphere is $\theta(u, s) = \arccos(\mathrm{clip}(u^\top v_s, -1, 1))$.
 
-### 2.2 Training Data Sources
+### 2.2 Training Data Sources (v3 Live)
 To construct a meaningful, globally navigable latent space where both local neighborhood discovery and long-range teleportation work:
 
 1. **Nick's YouTube Music Library (`ytmusicapi`)**:
-   - Liked songs, personal playlists, listening history, library songs & artists.
-   - Provides Nick's ground-truth interaction signals and initial playlist definitions.
+   - Liked songs (111), listening history (200), library tracks (118), and personal playlists (`csm`, `Replay Mix`, `Alternative Melodic Rhythms`) totaling 1,400 unique tracks across 645 artists.
 2. **Playable YouTube Music Song Graph (`ytmusicapi` catalog expansion)**:
-   - Starting from Nick's library songs PLUS a curated multi-genre anchor set spanning the wider musical universe (jazz, classical, electronic, hip-hop, rock, indie, ambient, metal, folk, R&B/soul, funk, pop, Latin/bossa nova, afrobeat, synthwave, post-rock, country, soundtracks/VGM, experimental, etc.), we crawl YouTube Music watch-radio (`get_watch_playlist`) and song-related neighborhoods.
-   - Produces:
-     - Verified playable `videoId`, title, artists, album, duration, thumbnail URL.
-     - Directed/undirected **song–song co-listen radio edges** reflecting YouTube Music's own transition graph.
-3. **Multi-User Listening Interactions (Public Collaborative Data)**:
-   - Public real-user listening/co-occurrence data (Last.fm / MusicBrainz / ListenBrainz multi-user taste profiles + community genre/mood tags) mapped onto artists and tracks, plus multi-user playlist/radio sessions.
-   - Gives the neural network **thousands of real listeners** so user vectors occupy a true collaborative manifold rather than collapsing around a single user.
+   - **44,151** verified playable YouTube Music tracks (`videoId`s) across 16,243 artists, 606 community playlists, and 209,420 co-occurrence edges seeded with 129 PMI-weighted 2026 ListenBrainz bridge artists.
+   - Top **26,000** tracks (100% of Nick's personal library + 100% of direct-audio tracks + highest-degree catalog songs) are exported to the browser bundle.
+3. **Multi-User Listening Interactions (7-Day ListenBrainz 2026 + HetRec Last.fm 2K)**:
+   - Stream-parsed 7 consecutive daily incremental ListenBrainz 2026 dumps (**88,539,646** total listens across **49,497** raw users) matching **37,455** real 2026 listeners (**212,487** exact track hits) plus 1,844 Last.fm 2K users and 606 YT Music community curators (**39,906** total training users).
+4. **Dual Pretrained Audio Waveforms (Streaming Zero-Expiry Pipeline)**:
+   - Artist-batched Deezer 30s MP3 preview resolver with immediate producer-consumer download & ffmpeg decode (**98.98%** download success rate, avoiding short-lived signed URL expiration).
+   - **14,793** tracks (**95.5%** of Nick's library, **56.9%** of the exported catalog) directly embedded with **MIT/AST (`MIT/ast-finetuned-audioset-10-10-0.4593`, 768-D)** + **LAION-CLAP (`laion/larger_clap_music`, 512-D)**, plus **BAAI/bge-small-en-v1.5** (384-D) semantic text embeddings for all 44,151 tracks.
 
-### 2.3 Two-Tower Hybrid Contrastive Neural Network
-A lightweight PyTorch model trained on Apple Silicon MPS / CPU:
+### 2.3 v3 Multimodal LightGCN Two-Tower Neural Embedder
+Trained on an ephemeral AWS `g5.4xlarge` (NVIDIA A10G 24 GB) in `us-west-2` (auto-terminated via CloudFormation on completion, with snapshots cached in private S3):
 
-- **Song Tower $f_{\text{song}}(s)$**:
-  - Fuses three complementary representations:
-    1. **Content & Metadata Branch**: Multi-hot/TF-IDF + SVD semantic features over artist name, track title, album, genre/mood tags, decade/era, and duration, projected through a 2-layer Residual MLP (`LayerNorm + GELU + Dropout`).
-    2. **Artist Embedding Branch**: Learnable 128-D artist embedding shared across tracks by the same artist (improves generalization and cold-start stability).
-    3. **Track Residual ID Embedding**: Learnable 256-D residual offset regularized with weight decay so collaborative signals refine content priors without overfitting sparse tracks.
-  - Output is L2-normalized onto $\mathbb{S}^{255}$.
-- **User Tower $f_{\text{user}}(u)$**:
-  - Attention-weighted history encoder over a user's interacted songs (plus optional learnable user residual during training):
-    $$\tilde{u} = \mathrm{MLP}_{\text{user}}\!\left(\sum_{s \in \mathcal{H}_u} \alpha_s v_s\right), \qquad u = \frac{\tilde{u}}{\|\tilde{u}\|_2}$$
-  - **Key property**: Because the User Tower is a function of song embeddings, *any* new user (or updated like set!) can be projected into $\mathbb{S}^{255}$ without retraining!
-- **Multi-Task Contrastive Objective**:
-  1. **User–Song InfoNCE Loss** (symmetric CLIP-style with learnable temperature $\tau$, in-batch + hard negatives): pulls users toward their listened/liked songs and separates non-interacted songs.
-  2. **Song–Song Co-Occurrence InfoNCE Loss**: pulls YouTube Music watch-radio neighbors and playlist co-occurring songs together on $\mathbb{S}^{255}$.
-  3. **Tag / Genre Alignment Loss**: multi-label BCE / cosine prototype loss against normalized genre/mood tag targets so semantic axes stay smooth and linear across the hypersphere.
+- **Song Tower $f_{\text{song}}(s)$ (`V3GraphMultimodalEmbedder`, `hidden_dim = 768`, `dim = 256`)**:
+  - Fuses dual audio branches (`CLAP 512-D` + `AST 768-D` with confidence indicator), `BGE 384-D` text features, learnable 256-D artist embeddings (35% artist-ID dropout), and track residual ID embeddings (55% residual dropout, 15% audio dropout) through two Residual MLP blocks onto $\mathbb{S}^{255}$.
+  - **End-to-End 2-Layer LightGCN Song Graph Propagation**: Propagates song representations over the symmetric degree-normalized 44,151-node, 413,569-edge song co-occurrence graph ($\tilde{A} = D^{-1/2} A D^{-1/2}$) in fp32 with learnable layer weights $\alpha = \mathrm{softmax}([\alpha_0, \alpha_1, \alpha_2])$ (learned `[0.265, 0.620, 0.114]`):
+    $$v_s = \mathrm{norm}\!\left(\alpha_0 e^{(0)} + \alpha_1 \tilde{A} e^{(0)} + \alpha_2 \tilde{A}^2 e^{(0)}\right)$$
+- **4-Head Taste-Attention User Tower $f_{\text{user}}(u)$**:
+  - Attends over a user's interacted songs via 4 learned taste query heads + weighted residual pooling, so *any* user or updated like set projects directly into $\mathbb{S}^{255}$ without retraining.
+- **Multi-Task Contrastive Objective with 4,096 Hard Negatives**:
+  1. **User–Song Hard-Negative InfoNCE Loss** (strictly unique users per batch, false-negative masking, plus a 4,096-song sampled negative pool with semi-hard negative emphasis $\beta = 0.30$).
+  2. **Song–Song Co-Occurrence InfoNCE Loss**: aligns YouTube Music watch-radio and playlist co-occurring pairs.
+  3. **Multi-Label Tag Alignment + Dual-Audio Distillation + Hyperspherical Uniformity Loss**: keeps semantic & acoustic axes smooth and isotropic (effective rank `74.61`, Int8 quantization cosine error `0.000024`).
 
 ### 2.4 Interpretability & Manipulation Primitives
 After training, the exporter computes:
-- **Home Vector ($u_{\text{home}}$)**: Nick's projected vector from his YouTube Music likes/history.
-- **Top-24 Principal Taste Axes (PCA)**: Eigenvectors of the centered song embedding matrix, automatically labeled at both positive (`+`) and negative (`-`) poles using the top representative tags & exemplar artists.
-- **Semantic Concept Steering Vectors**: L2-regularized Ridge/Logistic probe directions in $\mathbb{R}^{256}$ for major musical attributes (e.g., Electronic, Acoustic, Energetic, Chill/Ambient, Rock/Guitar, Hip-Hop/Rap, Jazz/Soul, Classical/Orchestral, Pop/Upbeat, Dark/Heavy, Experimental/Niche).
-- **Archetypal Listener Anchors**: K-means / medoid real user vectors from the multi-user training set ("Jazz Purist", "Indie Dreamer", "Club & Synth", etc.) so Nick can teleport into another listener's shoes.
-- **2D Constellation Projection**: UMAP (or PCA+t-SNE fallback) 2D coordinates `(x, y)` normalized to `[-1, 1]` for smooth interactive rendering.
+- **Home Vector ($u_{\text{home}}$)** & **Personal Taste Facets (Sub-Homes)**: Nick's global projected vector plus 5 K-means sub-taste centroids across his library.
+- **Top-20 Principal Taste Axes (PCA)**: Eigenvectors of the centered song embedding matrix, labeled at both poles (`+` / `-`) using representative tags and artists.
+- **Calibrated Genre & AudioSet-527 Acoustic Steering Axes**:
+  - **Genre Concept Axes**: L2-regularized logistic probes + manifold centroids in $\mathbb{S}^{255}$ (achieving 80–100% purity@10 at 70% geodesic slerp from Home).
+  - **Audio Sonic Axes (`ast_sonic_axes.py`)**: Uses the exact pretrained 527-class AudioSet classifier head of `MIT/ast-finetuned-audioset-10-10-0.4593` applied directly to the saved L2-normalized 768-D AST embeddings (exact identity via LayerNorm scale invariance) to calibrate 8 orthogonal acoustic axes (`Warm & Acoustic`, `Heavy & Distorted`, `Chill & Ambient`, `High Energy & Electronic`, `Piano & Orchestral`, `Sad & Melancholic`, `Bright & Upbeat`, `Purely Instrumental`), achieving held-out probe AUCs of `0.971–0.998` and `+0.74σ` to `+3.36σ` acoustic shifts at 55% geodesic slerp.
+- **14 Archetypal 2026 Listener Anchors** & **16 Constellation Clusters** + **2D Cosine t-SNE Projection**.
 
 ### 2.5 Latent Space Operations (Client-Side Pure Math)
 All operations keep $u \in \mathbb{S}^{255}$:

@@ -114,6 +114,7 @@ export interface SpaceData {
   importedPlaylists: ImportedPlaylist[];
   metrics: {
     version?: string;
+    winner?: string;
     dim: number;
     epochs: number;
     device: string;
@@ -123,6 +124,10 @@ export interface SpaceData {
     evalNickHeldOut: Record<string, EvalMetrics>;
     evalMultiUserCohort: Record<string, EvalMetrics>;
     evalSteeringCalibration?: Record<string, { purity10_at_45pct: number; purity10_at_70pct: number }>;
+    evalAudioSteeringCalibration?: Record<
+      string,
+      { homeMeanZ: number; steered55MeanZ: number; auc: number }
+    >;
   };
 }
 
