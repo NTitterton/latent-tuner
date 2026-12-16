@@ -107,3 +107,8 @@ Diagnostics on v1 revealed that 2011 Last.fm 2K barely overlapped modern/niche p
 - **Frontend & Live Deployment**:
   - Updated `web/src/types.ts` and `web/src/App.tsx` Model Metrics modal to render the v3 winner dynamically plus the AudioSet AST Sonic Steering calibration table.
   - Exported v3 `web/public/catalog/` (`embeddings.i8` 6.76 MB, `songs.json` 10.69 MB, `space.json` 253 KB), built & deployed to S3 + CloudFront (`latent-tuner.nicktitterton.com`), and verified 0 running EC2 GPU instances (`$0` ongoing GPU cost).
+- **Constellation Map Gesture Overhaul (`web/src/latent/mapCamera.ts`, `web/src/components/LatentMap.tsx`)**:
+  - Fixed iOS Safari pinch-zoom hijacking via native `{ passive: false }` `touchstart`/`touchmove`/`gesture*` listeners and pure atomic camera updates (`MapCamera`).
+  - Added midpoint-anchored simultaneous **pinch-zoom + pinch-drag** (plus seamless 2-finger → 1-finger pan handoff regardless of which finger lifts first).
+  - Added smooth animated **double-tap / double-click zoom** (`2.2×` toward the tapped spot, pulling it 65% closer to center while cleanly suppressing tap #1 teleport) and cursor-anchored mouse wheel / trackpad pinch zoom.
+  - Added 4 Vitest unit tests in `web/src/latent/mapCamera.test.ts` (11/11 web tests passing).

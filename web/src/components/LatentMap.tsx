@@ -1,6 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, LocateFixed, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ClusterInfo, RankedSong, Song, TrailPoint } from '../types';
+import {
+  MAX_MAP_ZOOM,
+  MIN_MAP_ZOOM,
+  baseMapScale,
+  clampZoom,
+  computePinchCamera,
+  computeZoomTowardPoint,
+  mapToScreen,
+  screenToMap,
+  type MapCamera,
+} from '../latent/mapCamera';
 
 interface LatentMapProps {
   songs: Song[];
@@ -15,6 +26,10 @@ interface LatentMapProps {
   onSelectSong: (song: Song, play: boolean) => void;
   onTeleportCluster: (cluster: ClusterInfo) => void;
 }
+
+const DOUBLE_TAP_MS = 290;
+const DOUBLE_TAP_DIST_PX = 38;
+const DOUBLE_TAP_ZOOM_FACTOR = 2.2;
 
 export const LatentMap: React.FC<LatentMapProps> = ({
   songs,
@@ -31,21 +46,88 @@ export const LatentMap: React.FC<LatentMapProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const [zoom, setZoom] = useState(1.0);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [camera, setCamera] = useState<MapCamera>({ zoom: 1.0, panX: 0, panY: 0 });
+  const cameraRef = useRef<MapCamera>(camera);
   const [viewSize, setViewSize] = useState({ w: 0, h: 0 });
   const [showLabels, setShowLabels] = useState(true);
   const [hovered, setHovered] = useState<{ song: Song; sx: number; sy: number } | null>(null);
-  const dragRef = useRef<{ down: boolean; moved: boolean; startX: number; startY: number; panX: number; panY: number }>({
+
+  const dragRef = useRef<{
+    down: boolean;
+    moved: boolean;
+    hadMultiTouch: boolean;
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+  }>({
     down: false,
     moved: false,
+    hadMultiTouch: false,
     startX: 0,
     startY: 0,
     panX: 0,
     panY: 0,
   });
+
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const touchPinchActiveRef = useRef(false);
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    anchorMx: number;
+    anchorMy: number;
+  } | null>(null);
+
+  const lastTapRef = useRef<{ time: number; sx: number; sy: number } | null>(null);
+  const tapTimerRef = useRef<number | null>(null);
+  const animRafRef = useRef<number | null>(null);
+
+  const cancelAnimation = useCallback(() => {
+    if (animRafRef.current !== null) {
+      window.cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+  }, []);
+
+  const updateCamera = useCallback((next: MapCamera) => {
+    cameraRef.current = next;
+    setCamera(next);
+  }, []);
+
+  const animateCameraTo = useCallback(
+    (target: MapCamera, durationMs = 220) => {
+      cancelAnimation();
+      const from = { ...cameraRef.current };
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const raw = Math.min(1, (now - t0) / durationMs);
+        const ease = 1 - (1 - raw) ** 3; // cubic ease-out
+        const next: MapCamera = {
+          zoom: from.zoom + (target.zoom - from.zoom) * ease,
+          panX: from.panX + (target.panX - from.panX) * ease,
+          panY: from.panY + (target.panY - from.panY) * ease,
+        };
+        updateCamera(next);
+        if (raw < 1) {
+          animRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          animRafRef.current = null;
+        }
+      };
+      animRafRef.current = window.requestAnimationFrame(step);
+    },
+    [cancelAnimation, updateCamera],
+  );
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation();
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+      }
+    };
+  }, [cancelAnimation]);
 
   // Track container resizes cleanly so canvas never stretches or goes blank
   useEffect(() => {
@@ -60,27 +142,181 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // Native non-passive listeners so iOS Safari never hijacks pinch-zoom / page-scroll
+  // and desktop wheel/trackpad pinch zooms smoothly toward the cursor.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      cancelAnimation();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      // Trackpad pinch sets ctrlKey=true with smaller continuous deltaY values
+      const sensitivity = e.ctrlKey ? 0.01 : 0.0022;
+      const factor = Math.exp(-Math.max(-180, Math.min(180, e.deltaY)) * sensitivity);
+      const next = computeZoomTowardPoint({
+        cam: cameraRef.current,
+        sx,
+        sy,
+        w: rect.width,
+        h: rect.height,
+        factor,
+        centerPull: 0,
+      });
+      updateCamera(next);
+    };
+
+    const startTouchPinch = (t1: Touch, t2: Touch) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      cancelAnimation();
+      const midSx = (t1.clientX + t2.clientX) * 0.5 - rect.left;
+      const midSy = (t1.clientY + t2.clientY) * 0.5 - rect.top;
+      const cam = cameraRef.current;
+      const anchor = screenToMap(midSx, midSy, rect.width, rect.height, cam);
+      pinchRef.current = {
+        startDist: Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY),
+        startZoom: cam.zoom,
+        anchorMx: anchor.mx,
+        anchorMy: anchor.my,
+      };
+      touchPinchActiveRef.current = true;
+      dragRef.current.down = false;
+      dragRef.current.moved = true;
+      dragRef.current.hadMultiTouch = true;
+      setHovered(null);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        startTouchPinch(e.touches[0], e.touches[1]);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      // Prevent iOS Safari page scroll / rubber-band / native page zoom on the canvas
+      e.preventDefault();
+      if (e.touches.length >= 2) {
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        if (!pinchRef.current) {
+          startTouchPinch(t1, t2);
+        }
+        const pinch = pinchRef.current;
+        const rect = canvas.getBoundingClientRect();
+        if (pinch && rect.width > 10 && rect.height > 10) {
+          const currDist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+          const midSx = (t1.clientX + t2.clientX) * 0.5 - rect.left;
+          const midSy = (t1.clientY + t2.clientY) * 0.5 - rect.top;
+          const nextCam = computePinchCamera({
+            startZoom: pinch.startZoom,
+            startDist: pinch.startDist,
+            currDist,
+            anchorMx: pinch.anchorMx,
+            anchorMy: pinch.anchorMy,
+            midSx,
+            midSy,
+            w: rect.width,
+            h: rect.height,
+          });
+          updateCamera(nextCam);
+        }
+        return;
+      }
+
+      // Continue 1-finger pan smoothly after lifting either finger from a 2-finger pinch
+      if (e.touches.length === 1 && dragRef.current.down && dragRef.current.hadMultiTouch) {
+        const t = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        const cam = cameraRef.current;
+        const scale = baseMapScale(rect.width, rect.height) * cam.zoom;
+        if (scale > 0) {
+          updateCamera({
+            zoom: cam.zoom,
+            panX: dragRef.current.panX + (t.clientX - dragRef.current.startX) / scale,
+            panY: dragRef.current.panY - (t.clientY - dragRef.current.startY) / scale,
+          });
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        startTouchPinch(e.touches[0], e.touches[1]);
+        return;
+      }
+      if (touchPinchActiveRef.current && e.touches.length === 1) {
+        // Seamless transition from 2-finger pinch-drag -> 1-finger pan without jump or tap
+        touchPinchActiveRef.current = false;
+        pinchRef.current = null;
+        const t = e.touches[0];
+        const cam = cameraRef.current;
+        dragRef.current = {
+          down: true,
+          moved: true,
+          hadMultiTouch: true,
+          startX: t.clientX,
+          startY: t.clientY,
+          panX: cam.panX,
+          panY: cam.panY,
+        };
+        return;
+      }
+      if (e.touches.length === 0) {
+        touchPinchActiveRef.current = false;
+        pinchRef.current = null;
+        pointersRef.current.clear();
+        if (dragRef.current.hadMultiTouch) {
+          dragRef.current.down = false;
+        }
+      }
+    };
+
+    const onSafariGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd, { passive: true });
+    canvas.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    canvas.addEventListener('gesturestart', onSafariGesture, { passive: false });
+    canvas.addEventListener('gesturechange', onSafariGesture, { passive: false });
+    canvas.addEventListener('gestureend', onSafariGesture, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchEnd);
+      canvas.removeEventListener('gesturestart', onSafariGesture);
+      canvas.removeEventListener('gesturechange', onSafariGesture);
+      canvas.removeEventListener('gestureend', onSafariGesture);
+    };
+  }, [cancelAnimation, updateCamera]);
+
   const clusterColor = (cid: number) => clusters[cid]?.color ?? '#38bdf8';
 
-  const toScreen = (mx: number, my: number, w: number, h: number) => {
-    const scale = Math.min(w, h) * 0.43 * zoom;
-    return {
-      sx: w * 0.5 + (mx + pan.x) * scale,
-      sy: h * 0.5 - (my + pan.y) * scale,
-    };
-  };
-
-  const toMap = (sx: number, sy: number, w: number, h: number) => {
-    const scale = Math.min(w, h) * 0.43 * zoom;
-    return {
-      mx: (sx - w * 0.5) / scale - pan.x,
-      my: -(sy - h * 0.5) / scale - pan.y,
-    };
-  };
+  const toScreen = (mx: number, my: number, w: number, h: number) =>
+    mapToScreen(mx, my, w, h, camera);
 
   const centerOnActive = () => {
-    setZoom((z) => Math.max(z, 2.2));
-    setPan({ x: -activePos.x, y: -activePos.y });
+    animateCameraTo({
+      zoom: Math.max(cameraRef.current.zoom, 2.2),
+      panX: -activePos.x,
+      panY: -activePos.y,
+    });
   };
 
   useEffect(() => {
@@ -99,12 +335,14 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    const { zoom } = camera;
+
     // Subtle radar grid
     ctx.clearRect(0, 0, w, h);
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
     ctx.lineWidth = 1;
-    const center = toScreen(0, 0, w, h);
-    const unitR = Math.min(w, h) * 0.43 * zoom;
+    const center = mapToScreen(0, 0, w, h, camera);
+    const unitR = baseMapScale(w, h) * zoom;
     for (const rFrac of [0.33, 0.66, 1.0]) {
       ctx.beginPath();
       ctx.arc(center.sx, center.sy, unitR * rFrac, 0, Math.PI * 2);
@@ -124,7 +362,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     for (let i = 0; i < songs.length; i++) {
       const s = songs[i];
       if (topRecIds.has(s.id) || s.videoId === currentVideoId) continue;
-      const { sx, sy } = toScreen(s.x, s.y, w, h);
+      const { sx, sy } = mapToScreen(s.x, s.y, w, h, camera);
       if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
 
       const isLiked = s.isLiked || likedVideoIds.has(s.videoId);
@@ -154,7 +392,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       trail.forEach((pt, idx) => {
-        const sc = toScreen(pt.x, pt.y, w, h);
+        const sc = mapToScreen(pt.x, pt.y, w, h, camera);
         if (idx === 0) ctx.moveTo(sc.sx, sc.sy);
         else ctx.lineTo(sc.sx, sc.sy);
       });
@@ -163,10 +401,10 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     }
 
     // Pass 3: Glowing spokes & dots for the top 18 nearby recommended songs!
-    const activeSc = toScreen(activePos.x, activePos.y, w, h);
+    const activeSc = mapToScreen(activePos.x, activePos.y, w, h, camera);
     for (let idx = 0; idx < nearbyRecs.length; idx++) {
       const s = nearbyRecs[idx].song;
-      const sp = toScreen(s.x, s.y, w, h);
+      const sp = mapToScreen(s.x, s.y, w, h, camera);
 
       // Spoke line from YOU to nearby song
       ctx.strokeStyle = idx < 6 ? 'rgba(56, 189, 248, 0.45)' : 'rgba(56, 189, 248, 0.2)';
@@ -212,7 +450,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     if (currentVideoId) {
       const playing = songs.find((s) => s.videoId === currentVideoId);
       if (playing) {
-        const sp = toScreen(playing.x, playing.y, w, h);
+        const sp = mapToScreen(playing.x, playing.y, w, h, camera);
         ctx.strokeStyle = '#34d399';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
@@ -226,7 +464,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     }
 
     // Home vector beacon
-    const homeSc = toScreen(homePos.x, homePos.y, w, h);
+    const homeSc = mapToScreen(homePos.x, homePos.y, w, h, camera);
     ctx.fillStyle = 'rgba(244, 114, 182, 0.2)';
     ctx.beginPath();
     ctx.arc(homeSc.sx, homeSc.sy, 13, 0, Math.PI * 2);
@@ -271,7 +509,7 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     ctx.font = '700 11px ui-monospace, monospace';
     ctx.fillStyle = '#38bdf8';
     ctx.fillText('YOU', activeSc.sx + 15, activeSc.sy - 9);
-  }, [songs, clusters, homePos, activePos, trail, topRecs, likedVideoIds, currentVideoId, zoom, pan, viewSize, showLabels]);
+  }, [songs, clusters, homePos, activePos, trail, topRecs, likedVideoIds, currentVideoId, camera, viewSize, showLabels]);
 
   const findNearestSong = (sx: number, sy: number): Song | null => {
     const wrap = wrapRef.current;
@@ -307,26 +545,54 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     return best;
   };
 
+  const beginPinchAnchor = (rect: DOMRect) => {
+    const pts = [...pointersRef.current.values()];
+    if (pts.length < 2) return;
+    const [p1, p2] = pts;
+    const midSx = (p1.x + p2.x) * 0.5 - rect.left;
+    const midSy = (p1.y + p2.y) * 0.5 - rect.top;
+    const cam = cameraRef.current;
+    const anchor = screenToMap(midSx, midSy, rect.width, rect.height, cam);
+    pinchRef.current = {
+      startDist: Math.hypot(p1.x - p2.x, p1.y - p2.y),
+      startZoom: cam.zoom,
+      anchorMx: anchor.mx,
+      anchorMy: anchor.my,
+    };
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    cancelAnimation();
+    if (e.pointerType === 'mouse') {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointersRef.current.size === 2) {
-      const [p1, p2] = [...pointersRef.current.values()];
-      pinchRef.current = {
-        dist: Math.hypot(p1.x - p2.x, p1.y - p2.y),
-        zoom,
-      };
+
+    if (touchPinchActiveRef.current || pointersRef.current.size >= 2) {
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      if (!touchPinchActiveRef.current) {
+        beginPinchAnchor(e.currentTarget.getBoundingClientRect());
+      }
       dragRef.current.down = false;
       dragRef.current.moved = true;
+      dragRef.current.hadMultiTouch = true;
+      setHovered(null);
       return;
     }
+
+    const cam = cameraRef.current;
     dragRef.current = {
       down: true,
       moved: false,
+      hadMultiTouch: false,
       startX: e.clientX,
       startY: e.clientY,
-      panX: pan.x,
-      panY: pan.y,
+      panX: cam.panX,
+      panY: cam.panY,
     };
   };
 
@@ -339,12 +605,33 @@ export const LatentMap: React.FC<LatentMapProps> = ({
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    if (pointersRef.current.size === 2 && pinchRef.current) {
-      const [p1, p2] = [...pointersRef.current.values()];
-      const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-      if (pinchRef.current.dist > 10) {
-        const nextZoom = pinchRef.current.zoom * (dist / pinchRef.current.dist);
-        setZoom(Math.max(0.65, Math.min(25, nextZoom)));
+    if (touchPinchActiveRef.current || (e.pointerType === 'touch' && dragRef.current.hadMultiTouch)) {
+      return;
+    }
+
+    // Fallback simultaneous 2-pointer pinch-zoom + pinch-drag (non-touch multi-pointer devices)
+    if (pointersRef.current.size >= 2) {
+      if (!pinchRef.current) {
+        beginPinchAnchor(rect);
+      }
+      const pinch = pinchRef.current;
+      if (pinch && rect.width > 10 && rect.height > 10) {
+        const [p1, p2] = [...pointersRef.current.values()];
+        const currDist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        const midSx = (p1.x + p2.x) * 0.5 - rect.left;
+        const midSy = (p1.y + p2.y) * 0.5 - rect.top;
+        const nextCam = computePinchCamera({
+          startZoom: pinch.startZoom,
+          startDist: pinch.startDist,
+          currDist,
+          anchorMx: pinch.anchorMx,
+          anchorMy: pinch.anchorMy,
+          midSx,
+          midSy,
+          w: rect.width,
+          h: rect.height,
+        });
+        updateCamera(nextCam);
       }
       return;
     }
@@ -352,46 +639,129 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     if (dragRef.current.down) {
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
-      if (Math.abs(dx) + Math.abs(dy) > 5) {
+      if (dragRef.current.moved || Math.hypot(dx, dy) > 5) {
         dragRef.current.moved = true;
-        const scale = Math.min(rect.width, rect.height) * 0.43 * zoom;
-        setPan({
-          x: dragRef.current.panX + dx / scale,
-          y: dragRef.current.panY - dy / scale,
-        });
+        const cam = cameraRef.current;
+        const scale = baseMapScale(rect.width, rect.height) * cam.zoom;
+        if (scale > 0) {
+          updateCamera({
+            zoom: cam.zoom,
+            panX: dragRef.current.panX + dx / scale,
+            panY: dragRef.current.panY - dy / scale,
+          });
+        }
       }
       return;
     }
 
-    const hit = findNearestSong(sx, sy);
-    setHovered(hit ? { song: hit, sx, sy } : null);
+    if (e.pointerType === 'mouse') {
+      const hit = findNearestSong(sx, sy);
+      setHovered(hit ? { song: hit, sx, sy } : null);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size < 2) {
+
+    // Transition smoothly from 2 fingers -> 1 finger pan without jump or stray tap
+    if (pointersRef.current.size === 1) {
       pinchRef.current = null;
+      const [remaining] = [...pointersRef.current.values()];
+      const cam = cameraRef.current;
+      dragRef.current = {
+        down: true,
+        moved: true,
+        hadMultiTouch: true,
+        startX: remaining.x,
+        startY: remaining.y,
+        panX: cam.panX,
+        panY: cam.panY,
+      };
+      return;
     }
+
+    if (pointersRef.current.size >= 2) {
+      beginPinchAnchor(e.currentTarget.getBoundingClientRect());
+      return;
+    }
+
+    pinchRef.current = null;
     const wasDrag = dragRef.current.moved;
+    const hadMultiTouch = dragRef.current.hadMultiTouch;
     dragRef.current.down = false;
-    if (wasDrag || pointersRef.current.size > 0) return;
+    dragRef.current.hadMultiTouch = false;
+    if (wasDrag || hadMultiTouch) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const hit = findNearestSong(sx, sy);
-    if (hit) {
-      onSelectSong(hit, e.shiftKey);
+    const now = performance.now();
+
+    // Check for double-tap / double-click: zoom 2.2x smoothly in the tapped spot's direction
+    const prev = lastTapRef.current;
+    if (
+      !e.shiftKey &&
+      prev &&
+      now - prev.time <= DOUBLE_TAP_MS &&
+      Math.hypot(sx - prev.sx, sy - prev.sy) <= DOUBLE_TAP_DIST_PX
+    ) {
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      const target = computeZoomTowardPoint({
+        cam: cameraRef.current,
+        sx,
+        sy,
+        w: rect.width,
+        h: rect.height,
+        factor: DOUBLE_TAP_ZOOM_FACTOR,
+        centerPull: 0.65,
+      });
+      animateCameraTo(target, 220);
       return;
     }
-    const { mx, my } = toMap(sx, sy, rect.width, rect.height);
-    onTeleportMapPoint(mx, my);
+
+    // Immediate Shift+click play on desktop
+    if (e.shiftKey) {
+      const hit = findNearestSong(sx, sy);
+      if (hit) onSelectSong(hit, true);
+      return;
+    }
+
+    // Disambiguate single-tap teleport vs second tap of a double-tap
+    lastTapRef.current = { time: now, sx, sy };
+    const snapCam = { ...cameraRef.current };
+    const snapW = rect.width;
+    const snapH = rect.height;
+    if (tapTimerRef.current !== null) {
+      window.clearTimeout(tapTimerRef.current);
+    }
+    tapTimerRef.current = window.setTimeout(() => {
+      tapTimerRef.current = null;
+      const hit = findNearestSong(sx, sy);
+      if (hit) {
+        onSelectSong(hit, false);
+        return;
+      }
+      const { mx, my } = screenToMap(sx, sy, snapW, snapH, snapCam);
+      onTeleportMapPoint(mx, my);
+    }, DOUBLE_TAP_MS - 30);
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setZoom((z) => Math.max(0.65, Math.min(25, z * factor)));
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) {
+      dragRef.current.down = false;
+      dragRef.current.hadMultiTouch = false;
+    }
+  };
+
+  const zoomByCenter = (factor: number) => {
+    const cam = cameraRef.current;
+    animateCameraTo({ ...cam, zoom: clampZoom(cam.zoom * factor) }, 160);
   };
 
   return (
@@ -416,13 +786,27 @@ export const LatentMap: React.FC<LatentMapProps> = ({
           >
             {showLabels ? 'Labels On' : 'Labels Off'}
           </button>
-          <button className="icon-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(25, z * 1.35))}>
+          <button
+            className="icon-btn"
+            title="Zoom in"
+            disabled={camera.zoom >= MAX_MAP_ZOOM}
+            onClick={() => zoomByCenter(1.35)}
+          >
             <ZoomIn size={14} />
           </button>
-          <button className="icon-btn" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.65, z / 1.35))}>
+          <button
+            className="icon-btn"
+            title="Zoom out"
+            disabled={camera.zoom <= MIN_MAP_ZOOM}
+            onClick={() => zoomByCenter(1 / 1.35)}
+          >
             <ZoomOut size={14} />
           </button>
-          <button className="icon-btn" title="Reset view" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>
+          <button
+            className="icon-btn"
+            title="Reset view"
+            onClick={() => animateCameraTo({ zoom: 1, panX: 0, panY: 0 }, 200)}
+          >
             <RotateCcw size={14} />
           </button>
         </div>
@@ -435,21 +819,18 @@ export const LatentMap: React.FC<LatentMapProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={(e) => {
-            pointersRef.current.delete(e.pointerId);
-            if (pointersRef.current.size < 2) pinchRef.current = null;
-            dragRef.current.down = false;
+          onPointerCancel={handlePointerCancel}
+          onPointerLeave={(e) => {
+            if (e.pointerType === 'mouse') {
+              dragRef.current.down = false;
+              setHovered(null);
+            }
           }}
-          onPointerLeave={() => {
-            dragRef.current.down = false;
-            setHovered(null);
-          }}
-          onWheel={handleWheel}
         />
 
         <div className="map-overlay-top">
           <div className="map-chip hide-mobile">
-            Click to teleport · Shift+click star to play · Drag to pan · Scroll to zoom
+            Click to teleport · Double-click to zoom · Shift+click star to play · Drag to pan · Scroll to zoom
           </div>
           <div className="map-chip">
             <span style={{ color: '#e0f2fe' }}>◉</span> Nearby 18
@@ -496,4 +877,3 @@ export const LatentMap: React.FC<LatentMapProps> = ({
     </div>
   );
 };
-
