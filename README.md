@@ -1,6 +1,6 @@
 # Latent Tuner
 
-**Live app:** [latent-tuner.nicktitterton.com](https://latent-tuner.nicktitterton.com)  
+**Live app:** [latent-tuner.nicktitterton.com](https://latent-tuner.nicktitterton.com) · **Pretrained v3 Embeddings & Weights:** [huggingface.co/nicktitterton/latent-tuner-v3](https://huggingface.co/nicktitterton/latent-tuner-v3)  
 **Documentation:** [System design](docs/system-design.md) · [Development log](docs/log.md) · [Agent guide](AGENTS.md)
 
 **Latent Tuner** is a YouTube Music discovery player that lets you directly manipulate your user embedding inside a shared **256-dimensional unit-hypersphere latent space** ($\mathbb{S}^{255}$) containing both listeners and songs. Instead of passively accepting black-box algorithmic feeds, you can perturb, steer, interpolate, perform vector arithmetic, and teleport your listener vector across musical space to discover new songs—while enjoying full music-player controls, likes, playlists, and cloud-synced bookmarks.

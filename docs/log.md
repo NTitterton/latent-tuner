@@ -112,3 +112,7 @@ Diagnostics on v1 revealed that 2011 Last.fm 2K barely overlapped modern/niche p
   - Added midpoint-anchored simultaneous **pinch-zoom + pinch-drag** (plus seamless 2-finger → 1-finger pan handoff regardless of which finger lifts first).
   - Added smooth animated **double-tap / double-click zoom** (`2.2×` toward the tapped spot, pulling it 65% closer to center while cleanly suppressing tap #1 teleport) and cursor-anchored mouse wheel / trackpad pinch zoom.
   - Added 4 Vitest unit tests in `web/src/latent/mapCamera.test.ts` (11/11 web tests passing).
+
+## 2026-12-22 — Published Sanitized v3 Embeddings & Model Weights to Hugging Face Hub
+- Published public model repo [`nicktitterton/latent-tuner-v3`](https://huggingface.co/nicktitterton/latent-tuner-v3) containing `song_embeddings.npy` (`(26000, 256)` Float32), `embeddings.i8` (Int8 quantized), sanitized `songs.json` and `space.json` (stripped personal `inLibrary`, `isLiked`, `homeVector`, `tasteFacets`, `importedPlaylists`), `coords_2d.npy`, `model_v3.pt` (`D_full_v3_LightGCN`), `eval_report.json`, `ablation_report.json`, `audio_meta_v3.json`, and a full Model Card (`README.md`).
+- Linked the Hugging Face release in `README.md`.
